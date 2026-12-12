@@ -23,8 +23,8 @@ class AddItemDialog(QDialog):
         self.price=QDoubleSpinBox(); self.price.setRange(0,100000000); self.price.setDecimals(2)
         self.cost=QDoubleSpinBox(); self.cost.setRange(0,100000000); self.cost.setDecimals(2)
         self.dtype=QComboBox(); self.dtype.addItem("Без скидки",None); self.dtype.addItem("Процент","percent"); self.dtype.addItem("Фиксированная сумма, ₽","fixed")
-        self.dvalue=QDoubleSpinBox(); self.dvalue.setRange(0,100000000); self.dvalue.setDecimals(2)
-        for label,widget in [("Из каталога",self.plant),("Наименование *",self.name),("Артикул",self.sku),("Горшок / категория",self.pot),("Количество",self.qty),("Цена за единицу, ₽",self.price),("Закупка за единицу, ₽",self.cost),("Скидка",self.dtype),("Значение скидки",self.dvalue)]:form.addRow(label,widget)
+        self.discount_value=QDoubleSpinBox(); self.discount_value.setRange(0,100000000); self.discount_value.setDecimals(2)
+        for label,widget in [("Из каталога",self.plant),("Наименование *",self.name),("Артикул",self.sku),("Горшок / категория",self.pot),("Количество",self.qty),("Цена за единицу, ₽",self.price),("Закупка за единицу, ₽",self.cost),("Скидка",self.dtype),("Значение скидки",self.discount_value)]:form.addRow(label,widget)
         self.plant.currentIndexChanged.connect(self.fill_plant)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
     def fill_plant(self):
@@ -41,7 +41,7 @@ class AddItemDialog(QDialog):
         return {"plant_id":pid,"name":self.name.text().strip(),"sku":self.sku.text().strip(),
             "pot":self.pot.text().strip(),"qty":self.qty.value(),"unit_price_kop":to_kopecks(self.price.value()),
             "unit_cost_kop":to_kopecks(self.cost.value()),"discount_type":self.dtype.currentData(),
-            "discount_value":self.dvalue.value()}
+            "discount_value":self.discount_value.value()}
 
 class OrderEditor(QDialog):
     def __init__(self,conn,service,order_id,parent=None):
@@ -59,14 +59,14 @@ class OrderEditor(QDialog):
         self.comment=QLineEdit(order["comment"] or ""); self.internal=QLineEdit(order["internal_note"] or "")
         self.dtype=QComboBox(); self.dtype.addItem("Без скидки",None); self.dtype.addItem("Процент","percent"); self.dtype.addItem("Фиксированная сумма, ₽","fixed")
         if order["order_discount_type"]:self.dtype.setCurrentIndex(max(0,self.dtype.findData(order["order_discount_type"])))
-        self.dvalue=QDoubleSpinBox(); self.dvalue.setRange(0,100000000); self.dvalue.setDecimals(2); self.dvalue.setValue(float(order["order_discount_value"] or 0))
+        self.discount_value=QDoubleSpinBox(); self.discount_value.setRange(0,100000000); self.discount_value.setDecimals(2); self.discount_value.setValue(float(order["order_discount_value"] or 0))
         self.customer.currentIndexChanged.connect(self.apply_customer_discount)
         self.customer.currentIndexChanged.connect(self.populate_customer_addresses)
         self.populate_customer_addresses(self.customer.currentIndex(), order["address_text"] or "")
         if self.status == "draft" and not order["order_discount_type"]:
             self.apply_customer_discount(self.customer.currentIndex())
         form.addRow("Покупатель",self.customer); form.addRow("Адрес доставки",self.address); form.addRow("Менеджер",self.manager)
-        form.addRow("Доставка, ₽",self.delivery); form.addRow("Скидка на заказ",self.dtype); form.addRow("Значение скидки",self.dvalue)
+        form.addRow("Доставка, ₽",self.delivery); form.addRow("Скидка на заказ",self.dtype); form.addRow("Значение скидки",self.discount_value)
         form.addRow("Комментарий клиенту",self.comment); form.addRow("Внутренняя заметка",self.internal)
         group=QGroupBox("Позиции"); gl=QVBoxLayout(group)
         self.model=RecordsModel([("name_snapshot","Наименование"),("qty","Кол-во"),("unit_price_kop","Цена, коп."),("line_discount_kop","Скидка, коп."),("line_net_kop","Итого, коп.")])
@@ -76,7 +76,7 @@ class OrderEditor(QDialog):
         self.total=QLabel(); self.total.setStyleSheet("font-size:15pt;font-weight:bold;color:#234b2b"); root.addWidget(self.total)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.save); buttons.rejected.connect(self.reject); root.addWidget(buttons)
         editable=self.status in ("draft","confirmed","assembled")
-        for w in (self.customer,self.address,self.manager,self.delivery,self.dtype,self.dvalue,self.comment,self.internal):w.setEnabled(editable)
+        for w in (self.customer,self.address,self.manager,self.delivery,self.dtype,self.discount_value,self.comment,self.internal):w.setEnabled(editable)
         add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(editable)
         self.refresh_items()
     def populate_customer_addresses(self, _index, initial_address=None):
@@ -94,7 +94,7 @@ class OrderEditor(QDialog):
         customer = next((x for x in self.customers if x["id"] == customer_id), None)
         if customer and float(customer["personal_discount_pct"] or 0) > 0:
             self.dtype.setCurrentIndex(max(0, self.dtype.findData("percent")))
-            self.dvalue.setValue(float(customer["personal_discount_pct"]))
+            self.discount_value.setValue(float(customer["personal_discount_pct"]))
 
     def refresh_items(self):
         rows=self.service.get_items(self.order_id); self.model.set_rows([dict(x) for x in rows])
@@ -117,7 +117,7 @@ class OrderEditor(QDialog):
             snapshot={"full_name":c["full_name"],"phone":c["phone"],"email":c["email"],"inn":c["inn"]} if c else {}
             self.service.update_header(self.order_id,cid,snapshot,self.address.currentText().strip(),self.comment.text().strip(),
                 self.internal.text().strip(),self.manager.text().strip(),to_kopecks(self.delivery.value()),
-                self.dtype.currentData(),self.dvalue.value())
+                self.dtype.currentData(),self.discount_value.value())
             self.accept()
         except Exception as exc:QMessageBox.warning(self,"Ошибка сохранения",str(exc))
 
