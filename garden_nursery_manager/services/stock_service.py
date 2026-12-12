@@ -58,7 +58,7 @@ class StockService:
                 )
 
     def ship(self, order_id: int) -> None:
-        """Списывает резерв и фиксирует закупочную цену-снапшот в движении."""
+        """Списывает резерв и фиксирует снимок закупочной цены в движении."""
         with self._transaction():
             items = self.conn.execute(
                 "SELECT * FROM order_items WHERE order_id=? AND plant_id IS NOT NULL", (order_id,)
