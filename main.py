@@ -22,9 +22,9 @@ def backup():
         if not DB.exists():return None
         c=sqlite3.connect(DB);c.execute("PRAGMA wal_checkpoint(FULL)");c.close()
         f=BACKUPS/f"backup_{datetime.now():%Y%m%d_%H%M%S}.sqlite3";shutil.copy2(DB,f)
-        old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda backup_path:backup_path.stat().st_mtime,reverse=True)
-        for backup_path in old[30:]:
-            try:backup_path.unlink()
+        old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda sort_candidate:sort_candidate.stat().st_mtime,reverse=True)
+        for backup_file in old[30:]:
+            try:backup_file.unlink()
             except OSError as cleanup_error:
                 print("Backup cleanup:", cleanup_error)
         return f
@@ -276,7 +276,7 @@ class Main(QMainWindow):
                 combo.setCurrentIndex(-1);combo.setEditText(txt)
         s=self.db.summary()
         for widget,val in zip(self.metrics,[s["count"] or 0,s["sold_today"] or 0,rub(s["revenue_today"]),rub(s["profit_month"])]):widget.setText(str(val))
-        top=sorted(plants,key=lambda p:(p["qty"] or 0)*(p["price"] or 0),reverse=True)
+        top=sorted(plants,key=lambda plant_row:(plant_row["qty"] or 0)*(plant_row["price"] or 0),reverse=True)
         self.rows(self.pop,top[:8],lambda plant_row:[plant_row["name"],plant_row["pot"],plant_row["qty"],rub(plant_row["price"])])
         self.rows(self.st,plants,lambda plant_row:[plant_row["name"],plant_row["category"],plant_row["pot"],plant_row["qty"],rub(plant_row["cost"]),rub((plant_row["qty"] or 0)*(plant_row["cost"] or 0))])
         hist=self.db.history()
