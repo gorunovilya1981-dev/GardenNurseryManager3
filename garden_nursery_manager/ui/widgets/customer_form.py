@@ -12,7 +12,7 @@ class CustomerForm(QDialog):
         self.comment=QTextEdit(); self.comment.setMaximumHeight(90); self.comment.setPlainText(customer["comment"] or "" if customer else "")
         form.addRow("ФИО / организация *",self.name); form.addRow("Телефон *",self.phone); form.addRow("Email",self.email); form.addRow("Тип",self.kind); form.addRow("ИНН",self.inn); form.addRow("Персональная скидка",self.discount); form.addRow("Комментарий",self.comment)
         if customer: self.kind.setCurrentIndex(max(0,self.kind.findData(customer["client_type"])))
-        buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel); buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
     def accept(self):
         if not self.name.text().strip() or not self.phone.text().strip(): QMessageBox.warning(self,"Проверка","Укажите ФИО и телефон."); return
         if self.kind.currentData()=="company" and not self.inn.text().strip(): QMessageBox.warning(self,"Проверка","Для организации укажите ИНН."); return
