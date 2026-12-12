@@ -3,7 +3,7 @@ from PySide6.QtCore import QAbstractTableModel, Qt, QModelIndex
 class RecordsModel(QAbstractTableModel):
     """Отображает набор словарей без копирования логики в представление."""
     def __init__(self, headers, rows=None, parent=None):
-        super().__init__(parent); self.headers=list(headers); self.rows=list(rows or [])
+        super().__init__(parent); self.headers=list(headers); self.rows=[dict(row) for row in (rows or [])]
     def rowCount(self, parent=QModelIndex()): return 0 if parent.isValid() else len(self.rows)
     def columnCount(self, parent=QModelIndex()): return 0 if parent.isValid() else len(self.headers)
     def data(self, index, role=Qt.DisplayRole):
@@ -17,4 +17,4 @@ class RecordsModel(QAbstractTableModel):
         if role != Qt.DisplayRole: return None
         return self.headers[section][1] if orientation == Qt.Horizontal and section < len(self.headers) else section+1
     def set_rows(self, rows):
-        self.beginResetModel(); self.rows=list(rows); self.endResetModel()
+        self.beginResetModel(); self.rows=[dict(row) for row in rows]; self.endResetModel()
