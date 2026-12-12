@@ -56,7 +56,7 @@ print("OK sale: qty=7, revenue/profit recorded")
 
 # oversell must be blocked
 before = m.db.get(plants[0]["id"])["qty"]
-run_move("SALE",999, pricev=1000.0)
+run_move("SALE",999, price_value=1000.0)
 after = m.db.get(plants[0]["id"])["qty"]
 assert before==after, f"oversell allowed! {before}->{after}"
 print("OK oversell blocked")
