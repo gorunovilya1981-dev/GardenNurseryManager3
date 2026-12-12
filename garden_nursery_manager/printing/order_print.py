@@ -96,7 +96,7 @@ class OrderPrintService:
         </body></html>"""
         doc=QTextDocument()
         doc.setHtml(html_doc)
-        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4).size(QPageSize.Unit.Point))
         return doc
 
     def preview(self, order_id: int, parent=None, internal: bool=False):
