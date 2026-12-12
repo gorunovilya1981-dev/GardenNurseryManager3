@@ -52,7 +52,7 @@ class OrderEditor(QDialog):
         self.customers=conn.execute("SELECT * FROM customers WHERE is_archived=0 ORDER BY full_name").fetchall()
         for c in self.customers:self.customer.addItem(c["full_name"]+" • "+c["phone"],c["id"])
         self.customer.setCurrentIndex(max(0,self.customer.findData(order["customer_id"])))
-        self.address=QLineEdit(order["address_text"] or "")
+        self.address=QComboBox(); self.address.setEditable(True); self.address.setInsertPolicy(QComboBox.NoInsert)
         self.manager=QLineEdit(order["manager"] or "")
         self.delivery=QDoubleSpinBox(); self.delivery.setRange(0,100000000); self.delivery.setDecimals(2); self.delivery.setValue((order["delivery_cost_kop"] or 0)/100)
         self.comment=QLineEdit(order["comment"] or ""); self.internal=QLineEdit(order["internal_note"] or "")
@@ -60,6 +60,8 @@ class OrderEditor(QDialog):
         if order["order_discount_type"]:self.dtype.setCurrentIndex(max(0,self.dtype.findData(order["order_discount_type"])))
         self.dvalue=QDoubleSpinBox(); self.dvalue.setRange(0,100000000); self.dvalue.setDecimals(2); self.dvalue.setValue(float(order["order_discount_value"] or 0))
         self.customer.currentIndexChanged.connect(self.apply_customer_discount)
+        self.customer.currentIndexChanged.connect(self.populate_customer_addresses)
+        self.populate_customer_addresses(self.customer.currentIndex(), order["address_text"] or "")
         if self.status == "draft" and not order["order_discount_type"]:
             self.apply_customer_discount(self.customer.currentIndex())
         form.addRow("Покупатель",self.customer); form.addRow("Адрес доставки",self.address); form.addRow("Менеджер",self.manager)
@@ -76,6 +78,16 @@ class OrderEditor(QDialog):
         for w in (self.customer,self.address,self.manager,self.delivery,self.dtype,self.dvalue,self.comment,self.internal):w.setEnabled(editable)
         add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.Save).setEnabled(editable)
         self.refresh_items()
+    def populate_customer_addresses(self, _index, initial_address=None):
+        current = initial_address if initial_address is not None else self.address.currentText()
+        customer_id = self.customer.currentData()
+        self.address.clear()
+        if customer_id is not None:
+            rows = self.conn.execute("SELECT address FROM customer_addresses WHERE customer_id=? ORDER BY is_primary DESC,id", (customer_id,)).fetchall()
+            for row in rows:
+                self.address.addItem(row["address"])
+        self.address.setCurrentText(current)
+
     def apply_customer_discount(self, _index):
         customer_id = self.customer.currentData()
         customer = next((x for x in self.customers if x["id"] == customer_id), None)
@@ -102,7 +114,7 @@ class OrderEditor(QDialog):
         try:
             cid=self.customer.currentData(); c=next((x for x in self.customers if x["id"]==cid),None)
             snapshot={"full_name":c["full_name"],"phone":c["phone"],"email":c["email"],"inn":c["inn"]} if c else {}
-            self.service.update_header(self.order_id,cid,snapshot,self.address.text().strip(),self.comment.text().strip(),
+            self.service.update_header(self.order_id,cid,snapshot,self.address.currentText().strip(),self.comment.text().strip(),
                 self.internal.text().strip(),self.manager.text().strip(),to_kopecks(self.delivery.value()),
                 self.dtype.currentData(),self.dvalue.value())
             self.accept()
