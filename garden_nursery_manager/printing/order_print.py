@@ -17,6 +17,7 @@ HUNDREDS = ("","сто","двести","триста","четыреста","пя
 def _triad_words(number: int, feminine: bool = False) -> str:
     words=[]
     h=number//100; t=(number//10)%10; u=number%10
+    if number == 0: return "ноль"
     if h: words.append(HUNDREDS[h])
     if t==1: words.append(TEENS[u])
     else:
