@@ -17,3 +17,26 @@ def test_number_status_and_stock_cycle(tmp_path):
 def test_draft_only_can_be_deleted(tmp_path):
  c=database(tmp_path); s=OrderService(c); oid=s.create(); s.delete_draft(oid)
  assert c.execute('SELECT COUNT(*) FROM orders').fetchone()[0]==0
+
+def test_confirmed_order_edit_recalculates_reservation_atomically(tmp_path):
+ c=database(tmp_path); s=OrderService(c); oid=s.create()
+ s.add_item(oid,{"plant_id":1,"name":"Пион","qty":2,"unit_price_kop":20000,"unit_cost_kop":10000})
+ s.transition(oid,"confirmed")
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==2
+ s.add_item(oid,{"plant_id":1,"name":"Пион","qty":3,"unit_price_kop":20000,"unit_cost_kop":10000})
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==5
+ item=s.get_items(oid)[0]
+ s.remove_item(oid,item["id"])
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==3
+ c.close()
+
+def test_confirmed_edit_rolls_back_if_reservation_cannot_be_rebuilt(tmp_path):
+ import pytest
+ c=database(tmp_path); s=OrderService(c); oid=s.create()
+ s.add_item(oid,{"plant_id":1,"name":"Пион","qty":7,"unit_price_kop":20000,"unit_cost_kop":10000})
+ s.transition(oid,"confirmed")
+ with pytest.raises(ValueError):
+  s.add_item(oid,{"plant_id":1,"name":"Пион","qty":2,"unit_price_kop":20000,"unit_cost_kop":10000})
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==7
+ assert len(s.get_items(oid))==1
+ c.close()
