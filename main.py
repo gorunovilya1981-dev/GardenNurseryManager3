@@ -41,7 +41,11 @@ class DBStore:
     def get(self,i):return self.c.execute("SELECT * FROM plants WHERE id=?",(i,)).fetchone()
     def save(self,d,i=None):
         try:
-            if i:self.c.execute("UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,qty=?,cost=?,price=?,photo=?,notes=? WHERE id=?",(*d,i))
+            if i:
+                current=self.get(i)
+                if current is not None and int(d[8]) < int(current["qty_reserved"] or 0):
+                    raise ValueError("Нельзя установить остаток ниже уже зарезервированного количества")
+                self.c.execute("UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,qty=?,cost=?,price=?,photo=?,notes=? WHERE id=?",(*d,i))
             else:self.c.execute("INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",d)
             self.c.commit()
         except sqlite3.IntegrityError:
@@ -49,7 +53,8 @@ class DBStore:
     def move(self,i,k,n,c,p,note):
         pl=self.get(i)
         if pl is None:raise ValueError("Растение не найдено в базе")
-        if k!="PURCHASE" and n>pl["qty"]:raise ValueError("Недостаточно растений в остатке")
+        available=int(pl["qty"] or 0)-int(pl["qty_reserved"] or 0)
+        if k!="PURCHASE" and n>available:raise ValueError(f"Недостаточно доступного остатка: доступно {available}, требуется {n}")
         self.c.execute("UPDATE plants SET qty=qty+? WHERE id=?", (n if k=="PURCHASE" else -n,i))
         self.c.execute("INSERT INTO moves(plant_id,kind,qty,cost,price,note) VALUES(?,?,?,?,?,?)",(i,k,n,c,p,note))
         if k=="PURCHASE":self.c.execute("UPDATE plants SET cost=? WHERE id=?",(c,i))
@@ -195,7 +200,7 @@ class Main(QMainWindow):
                 except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def delete(self):
         i=self.selected()
-        if i and QMessageBox.question(self,"Удалить","Удалить растение и историю?")==QMessageBox.Yes:
+        if i and QMessageBox.question(self,"Удалить","Удалить карточку растения? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.Yes:
             self.db.c.execute("DELETE FROM plants WHERE id=?",(i,));self.db.c.commit();self.refresh()
     def do_move_page(self,k):
         o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
