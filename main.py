@@ -136,13 +136,13 @@ class Main(QMainWindow):
         for i,(label,icon) in enumerate([("Всего позиций","🌱"),("Продано сегодня","🛒"),("Выручка сегодня","💰"),("Прибыль за месяц","📈")]):
             f,v=self.card();v.addWidget(QLabel(icon+"  "+label));num=QLabel("—");num.setObjectName("metric");v.addWidget(num);v.addWidget(QLabel("Автоматическое обновление"));grid.addWidget(f,0,i);self.metrics.append(num)
         split=QHBoxLayout();l.addLayout(split,1)
-        f,v=self.card();v.addWidget(QLabel("Каталог (топ)"));self.pop=QTableWidget(0,4);self.pop.setHorizontalHeaderLabels(["Название","Горшок","Остаток","Цена"]);self.pop.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.pop.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.pop);split.addWidget(f,3)
-        f,v=self.card();v.addWidget(QLabel("Последние операции"));self.latest=QTableWidget(0,4);self.latest.setHorizontalHeaderLabels(["Дата","Операция","Растение","Сумма"]);self.latest.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.latest.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.latest);split.addWidget(f,2)
+        f,v=self.card();v.addWidget(QLabel("Каталог (топ)"));self.pop=QTableWidget(0,4);self.pop.setHorizontalHeaderLabels(["Название","Горшок","Остаток","Цена"]);self.pop.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.pop.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.pop);split.addWidget(f,3)
+        f,v=self.card();v.addWidget(QLabel("Последние операции"));self.latest=QTableWidget(0,4);self.latest.setHorizontalHeaderLabels(["Дата","Операция","Растение","Сумма"]);self.latest.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.latest.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.latest);split.addWidget(f,2)
         return w
     def catalog(self):
         w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
         row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
-        self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cat.setSelectionBehavior(QTableWidget.SelectRows);self.cat.setEditTriggers(QTableWidget.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
+        self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setSelectionBehavior(QTableWidget.SelectRows);self.cat.setEditTriggers(QTableWidget.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
         row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Удалить");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
     def operation(self,kind,title):
         w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Розничная продажа","WRITE_OFF":"Списание растений"}[kind])
@@ -162,13 +162,13 @@ class Main(QMainWindow):
         btn.clicked.connect(lambda:self.do_move_page(kind));return w
     def stock(self):
         w,l=self.page();self.header(l,"Склад","Остатки и стоимость")
-        self.st=QTableWidget(0,6);self.st.setHorizontalHeaderLabels(["Растение","Категория","Контейнер","Шт.","Закупка","Стоимость остатков"]);self.st.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.st.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.st,1);return w
+        self.st=QTableWidget(0,6);self.st.setHorizontalHeaderLabels(["Растение","Категория","Контейнер","Шт.","Закупка","Стоимость остатков"]);self.st.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.st.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.st,1);return w
     def reports(self):
         w,l=self.page();self.header(l,"Отчёты","История операций и показатели")
         self.report=QLabel();self.report.setObjectName("title");self.report.setWordWrap(True);l.addWidget(self.report);b=QPushButton("Экспорт CSV");b.clicked.connect(self.export);l.addWidget(b,alignment=Qt.AlignLeft)
-        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1)
+        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1)
         self.order_report=QLabel();self.order_report.setWordWrap(True);l.addWidget(self.order_report)
-        self.orders_report=QTableWidget(0,5);self.orders_report.setHorizontalHeaderLabels(["Заказ","Дата","Покупатель","Статус","Итого"]);self.orders_report.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.orders_report.setMaximumHeight(190);l.addWidget(self.orders_report)
+        self.orders_report=QTableWidget(0,5);self.orders_report.setHorizontalHeaderLabels(["Заказ","Дата","Покупатель","Статус","Итого"]);self.orders_report.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.orders_report.setMaximumHeight(190);l.addWidget(self.orders_report)
         return w
     def backups(self):
         w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
