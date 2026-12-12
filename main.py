@@ -97,13 +97,17 @@ class PlantForm(QDialog):
                 dst=PHOTOS/(datetime.now().strftime("%Y%m%d_%H%M%S_")+Path(f).name);shutil.copy2(f,dst);self.photo=str(dst);self.photoLabel.setText(dst.name)
             except Exception as e:QMessageBox.warning(self,"Ошибка","Не удалось скопировать фото: "+str(e))
     def data(self) -> tuple[str | int | float, ...]:
-        return tuple(self.ed[k].text().strip() for k in self.keys) + (
+        values: list[str | int | float] = [
+            self.ed[k].text().strip() for k in self.keys
+        ]
+        values.extend([
             self.num["qty"].value(),
             self.num["cost"].value(),
             self.num["price"].value(),
             self.photo,
             self.notes.toPlainText(),
-        )
+        ])
+        return tuple(values)
     def accept(self):
         # название обязательно (в БД поле NOT NULL)
         if not self.ed["name"].text().strip():
