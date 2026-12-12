@@ -1,0 +1,19 @@
+import sqlite3
+from garden_nursery_manager.db.migrations import migrate
+from garden_nursery_manager.services.order_service import OrderService
+
+def database(tmp_path):
+ p=tmp_path/'test.sqlite3'; c=sqlite3.connect(p); c.row_factory=sqlite3.Row
+ c.executescript("""CREATE TABLE plants(id INTEGER PRIMARY KEY,sku TEXT,name TEXT NOT NULL,category TEXT,qty INTEGER DEFAULT 0,cost REAL DEFAULT 0,price REAL DEFAULT 0); CREATE TABLE moves(id INTEGER PRIMARY KEY,plant_id INTEGER,kind TEXT,qty INTEGER,cost REAL,price REAL,note TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP); INSERT INTO plants(id,name,qty,cost,price) VALUES(1,'Пион',8,100,200);"""); c.commit(); migrate(c,p); return c
+
+def test_number_status_and_stock_cycle(tmp_path):
+ c=database(tmp_path); s=OrderService(c); oid=s.create(); assert c.execute('SELECT number FROM orders WHERE id=?',(oid,)).fetchone()[0].endswith('00001')
+ s.add_item(oid,{'plant_id':1,'name':'Пион','qty':2,'unit_price_kop':20000,'unit_cost_kop':10000})
+ s.transition(oid,'confirmed'); assert c.execute('SELECT qty_reserved FROM plants WHERE id=1').fetchone()[0]==2
+ s.transition(oid,'assembled'); s.transition(oid,'shipped'); assert tuple(c.execute('SELECT qty,qty_reserved FROM plants WHERE id=1').fetchone())==(6,0)
+ s.transition(oid,'cancelled',reason='Тест'); assert c.execute('SELECT qty FROM plants WHERE id=1').fetchone()[0]==8
+ assert c.execute("SELECT COUNT(*) FROM moves WHERE kind='RETURN' AND order_id=?",(oid,)).fetchone()[0]==1
+
+def test_draft_only_can_be_deleted(tmp_path):
+ c=database(tmp_path); s=OrderService(c); oid=s.create(); s.delete_draft(oid)
+ assert c.execute('SELECT COUNT(*) FROM orders').fetchone()[0]==0
