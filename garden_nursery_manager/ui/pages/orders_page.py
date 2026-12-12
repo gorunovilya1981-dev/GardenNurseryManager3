@@ -1,9 +1,7 @@
 """Страница заказов и редактор документа."""
-import json
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QComboBox,
     QPushButton,QTableView,QHeaderView,QMessageBox,QDialog,QDialogButtonBox,QDoubleSpinBox,
-    QSpinBox,QTextEdit,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
+    QSpinBox,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
 from ...services.order_service import OrderService,TRANSITIONS
 from ...services.money_service import rub, to_kopecks
 from ...printing.order_print import OrderPrintService
@@ -27,7 +25,7 @@ class AddItemDialog(QDialog):
         self.dvalue=QDoubleSpinBox(); self.dvalue.setRange(0,100000000); self.dvalue.setDecimals(2)
         for label,widget in [("Из каталога",self.plant),("Наименование *",self.name),("Артикул",self.sku),("Горшок / категория",self.pot),("Количество",self.qty),("Цена за единицу, ₽",self.price),("Закупка за единицу, ₽",self.cost),("Скидка",self.dtype),("Значение скидки",self.dvalue)]:form.addRow(label,widget)
         self.plant.currentIndexChanged.connect(self.fill_plant)
-        buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel); buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
     def fill_plant(self):
         pid=self.plant.currentData()
         p=next((x for x in self.plants if x["id"]==pid),None)
@@ -53,7 +51,7 @@ class OrderEditor(QDialog):
         self.customers=conn.execute("SELECT * FROM customers WHERE is_archived=0 ORDER BY full_name").fetchall()
         for c in self.customers:self.customer.addItem(c["full_name"]+" • "+c["phone"],c["id"])
         self.customer.setCurrentIndex(max(0,self.customer.findData(order["customer_id"])))
-        self.address=QComboBox(); self.address.setEditable(True); self.address.setInsertPolicy(QComboBox.NoInsert)
+        self.address=QComboBox(); self.address.setEditable(True); self.address.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.manager=QLineEdit(order["manager"] or "")
         self.delivery=QDoubleSpinBox(); self.delivery.setRange(0,100000000); self.delivery.setDecimals(2); self.delivery.setValue((order["delivery_cost_kop"] or 0)/100)
         self.comment=QLineEdit(order["comment"] or ""); self.internal=QLineEdit(order["internal_note"] or "")
@@ -70,14 +68,14 @@ class OrderEditor(QDialog):
         form.addRow("Комментарий клиенту",self.comment); form.addRow("Внутренняя заметка",self.internal)
         group=QGroupBox("Позиции"); gl=QVBoxLayout(group)
         self.model=RecordsModel([("name_snapshot","Наименование"),("qty","Кол-во"),("unit_price_kop","Цена, коп."),("line_discount_kop","Скидка, коп."),("line_net_kop","Итого, коп.")])
-        self.table=QTableView(); self.table.setModel(self.model); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); gl.addWidget(self.table)
+        self.table=QTableView(); self.table.setModel(self.model); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); gl.addWidget(self.table)
         actions=QHBoxLayout(); add=QPushButton("Добавить позицию"); remove=QPushButton("Удалить позицию"); actions.addWidget(add); actions.addWidget(remove); actions.addStretch(); gl.addLayout(actions); root.addWidget(group,1)
         add.clicked.connect(self.add_item); remove.clicked.connect(self.remove_item)
         self.total=QLabel(); self.total.setStyleSheet("font-size:15pt;font-weight:bold;color:#234b2b"); root.addWidget(self.total)
-        buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel); buttons.accepted.connect(self.save); buttons.rejected.connect(self.reject); root.addWidget(buttons)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.save); buttons.rejected.connect(self.reject); root.addWidget(buttons)
         editable=self.status in ("draft","confirmed","assembled")
         for w in (self.customer,self.address,self.manager,self.delivery,self.dtype,self.dvalue,self.comment,self.internal):w.setEnabled(editable)
-        add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.Save).setEnabled(editable)
+        add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(editable)
         self.refresh_items()
     def populate_customer_addresses(self, _index, initial_address=None):
         current = initial_address if initial_address is not None else self.address.currentText()
@@ -108,7 +106,7 @@ class OrderEditor(QDialog):
         idx=self.table.currentIndex()
         if not idx.isValid():return
         row=self.model.rows[idx.row()]
-        if QMessageBox.question(self,"Удаление позиции","Удалить выбранную позицию?")!=QMessageBox.Yes:return
+        if QMessageBox.question(self,"Удаление позиции","Удалить выбранную позицию?")!=QMessageBox.StandardButton.Yes:return
         try:self.service.remove_item(self.order_id,row["id"]); self.refresh_items()
         except Exception as exc:QMessageBox.warning(self,"Ошибка",str(exc))
     def save(self):
@@ -132,7 +130,7 @@ class OrdersPage(QWidget):
         for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition),("Предпросмотр",self.preview_order),("Печать",self.print_order),("Сохранить PDF",self.export_pdf)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar)
         self.model=RecordsModel([("number","Номер"),("created_at","Создан"),("customer_name","Покупатель"),("status_label","Статус"),("payment_status","Оплата"),("total_label","Итого")])
-        self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
+        self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
     def selected(self):
         idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
     def refresh(self,*_):
@@ -143,7 +141,7 @@ class OrdersPage(QWidget):
         snapshot={"full_name":customer["full_name"],"phone":customer["phone"]} if customer else {}
         oid=self.service.create(customer["id"] if customer else None,snapshot)
         dlg=OrderEditor(self.conn,self.service,oid,self)
-        if dlg.exec()!=QDialog.Accepted:
+        if dlg.exec()!=QDialog.DialogCode.Accepted:
             try:self.service.delete_draft(oid)
             except Exception:pass
         self.refresh()
@@ -183,7 +181,7 @@ class OrdersPage(QWidget):
             # При нехватке остатка пользователь может отдельно подтвердить отрицательный остаток.
             try:self.service.transition(row["id"],target)
             except ValueError as exc:
-                if "Недостаточно" not in str(exc) or QMessageBox.question(self,"Недостаточно остатка",str(exc)+"\nРазрешить подтверждение с отрицательным доступным остатком?")!=QMessageBox.Yes:
+                if "Недостаточно" not in str(exc) or QMessageBox.question(self,"Недостаточно остатка",str(exc)+"\nРазрешить подтверждение с отрицательным доступным остатком?")!=QMessageBox.StandardButton.Yes:
                     QMessageBox.warning(self,"Заказ не подтверждён",str(exc)); return
                 try:self.service.transition(row["id"],target,allow_negative=True)
                 except Exception as retry_exc:QMessageBox.warning(self,"Ошибка подтверждения",str(retry_exc)); return
