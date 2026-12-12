@@ -30,7 +30,7 @@ except ValueError as e:
 print("OK save error handling")
 
 # --- 2. PURCHASE operation via combo currentData ---
-def run_move(page_title, k, qty, costv=0.0, pricev=0.0):
+def run_move(k, qty, costv=0.0, pricev=0.0):
     o = m.ops[k]
     combo=o["combo"]; combo.setCurrentIndex(0)
     assert combo.currentData() == plants[0]["id"], f"combo data lost: {combo.currentData()}"
@@ -41,15 +41,15 @@ def run_move(page_title, k, qty, costv=0.0, pricev=0.0):
 
 # monkeypatch messageboxes to auto-close
 from PySide6.QtWidgets import QMessageBox
-QMessageBox.information = staticmethod(lambda *a, **k: QMessageBox.Ok)
+QMessageBox.information = staticmethod(lambda *_args, **_kwargs: QMessageBox.Ok)
 QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Ok)
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
 
-run_move("Поступления","PURCHASE",10, costv=400.0)
+run_move("PURCHASE",10, costv=400.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==10 and p["cost"]==400.0, dict(p)
 print("OK purchase: qty=10, cost updated")
 
-run_move("Продажи","SALE",3, pricev=1000.0)
+run_move("SALE",3, pricev=1000.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==7, dict(p)
 h = m.db.history(); sale=[x for x in h if x["kind"]=="SALE"][0]
 assert sale["price"]==1000.0 and sale["cost"]==400.0, dict(sale)
@@ -57,12 +57,12 @@ print("OK sale: qty=7, revenue/profit recorded")
 
 # oversell must be blocked
 before = m.db.get(plants[0]["id"])["qty"]
-run_move("Продажи","SALE",999, pricev=1000.0)
+run_move("SALE",999, pricev=1000.0)
 after = m.db.get(plants[0]["id"])["qty"]
 assert before==after, f"oversell allowed! {before}->{after}"
 print("OK oversell blocked")
 
-run_move("Списания","WRITE_OFF",2)
+run_move("WRITE_OFF",2)
 assert m.db.get(plants[0]["id"])["qty"]==5
 print("OK write-off")
 
@@ -105,7 +105,7 @@ import tempfile as tf
 out = os.path.join(tmp,"exp.csv")
 class FakeFD:
     @staticmethod
-    def getSaveFileName(*a, **k): return (out, "CSV (*.csv)")
+    def getSaveFileName(*_args, **_kwargs): return (out, "CSV (*.csv)")
 main.QFileDialog.getSaveFileName = FakeFD.getSaveFileName
 m.export()
 assert os.path.exists(out) and ";" in open(out,encoding="utf-8-sig").read()
