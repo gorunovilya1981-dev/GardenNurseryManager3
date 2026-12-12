@@ -105,6 +105,18 @@ class PlantForm(QDialog):
 class Main(QMainWindow):
     def __init__(self):
         super().__init__();self.db=DBStore();migrate(self.db.c,DB);self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
+        # Виджеты страниц создаются фабричными методами ниже, но атрибуты
+        # объявлены здесь заранее для явной структуры состояния окна.
+        self.metrics=[]
+        self.pop=None
+        self.latest=None
+        self.search=None
+        self.cat=None
+        self.st=None
+        self.report=None
+        self.hist=None
+        self.order_report=None
+        self.orders_report=None
         central=QWidget();h=QHBoxLayout(central);h.setContentsMargins(0,0,0,0);h.setSpacing(0)
         side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
         brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
