@@ -1,5 +1,4 @@
 """Страница реквизитов организации и параметров печати."""
-from pathlib import Path
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QFormLayout,QLineEdit,QTextEdit,QDoubleSpinBox,
     QCheckBox,QPushButton,QFileDialog,QMessageBox,QLabel)
 from ...services.settings_service import SettingsService
