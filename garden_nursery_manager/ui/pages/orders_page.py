@@ -178,21 +178,20 @@ class OrdersPage(QWidget):
         if not options:QMessageBox.information(self,"Статус","Для этого заказа переходы недоступны."); return
         labels=[STATUS[x] for x in options]; choice,ok=QInputDialog.getItem(self,"Изменить статус","Новый статус:",labels,0,False)
         if not ok:return
-        target=options[labels.index(choice)]; allow=False; reason=""
+        target=options[labels.index(choice)]; reason=""
         if target=="confirmed":
             # При нехватке остатка пользователь может отдельно подтвердить отрицательный остаток.
             try:self.service.transition(row["id"],target)
             except ValueError as exc:
                 if "Недостаточно" not in str(exc) or QMessageBox.question(self,"Недостаточно остатка",str(exc)+"\nРазрешить подтверждение с отрицательным доступным остатком?")!=QMessageBox.Yes:
                     QMessageBox.warning(self,"Заказ не подтверждён",str(exc)); return
-                allow=True
                 try:self.service.transition(row["id"],target,allow_negative=True)
                 except Exception as retry_exc:QMessageBox.warning(self,"Ошибка подтверждения",str(retry_exc)); return
         else:
             if target=="cancelled":
                 reason,ok=QInputDialog.getText(self,"Отмена заказа","Причина отмены:")
                 if not ok:return
-            try:self.service.transition(row["id"],target,allow_negative=allow,reason=reason)
+            try:self.service.transition(row["id"],target,reason=reason)
             except Exception as exc:QMessageBox.warning(self,"Ошибка перехода",str(exc)); return
         try:
             saved=OrderPrintService(self.conn).autosave(row["id"])
