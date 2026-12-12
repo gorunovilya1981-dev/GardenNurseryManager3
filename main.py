@@ -165,7 +165,10 @@ class Main(QMainWindow):
     def reports(self):
         w,l=self.page();self.header(l,"Отчёты","История операций и показатели")
         self.report=QLabel();self.report.setObjectName("title");self.report.setWordWrap(True);l.addWidget(self.report);b=QPushButton("Экспорт CSV");b.clicked.connect(self.export);l.addWidget(b,alignment=Qt.AlignLeft)
-        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1);return w
+        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1)
+        self.order_report=QLabel();self.order_report.setWordWrap(True);l.addWidget(self.order_report)
+        self.orders_report=QTableWidget(0,5);self.orders_report.setHorizontalHeaderLabels(["Заказ","Дата","Покупатель","Статус","Итого"]);self.orders_report.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.orders_report.setMaximumHeight(190);l.addWidget(self.orders_report)
+        return w
     def backups(self):
         w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
         f,v=self.card();v.addWidget(QLabel("База: "+str(DB)));v.addWidget(QLabel("Резервные копии: "+str(BACKUPS)));b=QPushButton("Создать копию сейчас");b.clicked.connect(self.make_backup);v.addWidget(b);l.addWidget(f);l.addStretch();return w
@@ -239,6 +242,10 @@ class Main(QMainWindow):
         self.rows(self.latest,hist[:8],lambda m:[(m["created"] or "")[-8:],KINDS.get(m["kind"],m["kind"]),m["name"] or "—",rub(m["qty"]*(m["price"] if m["kind"]=="SALE" else m["cost"]))])
         self.rows(self.hist,hist,lambda m:[m["created"],m["name"] or "—",KINDS.get(m["kind"],m["kind"]),m["qty"],rub(m["cost"]),rub(m["price"]),m["note"]])
         self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка сегодня: {rub(s["revenue_today"])} • Прибыль сегодня: {rub(s["profit_today"])}\nВыручка за месяц: {rub(s["revenue_month"])} • Прибыль за месяц: {rub(s["profit_month"])}')
+        order_stats=self.db.c.execute("SELECT COUNT(*) count,COALESCE(SUM(total_kop),0) total,COALESCE(SUM(line_discount_total_kop+order_discount_kop),0) discounts FROM orders").fetchone()
+        self.order_report.setText(f'Заказы: {order_stats["count"]} • Сумма заказов: {rub(order_stats["total"]/100)} • Скидки: {rub(order_stats["discounts"]/100)}')
+        order_rows=self.db.c.execute("SELECT o.id,o.number,o.created_at,o.status,o.total_kop,COALESCE(c.full_name,json_extract(o.customer_snapshot_json,'$.full_name'),'—') customer FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC LIMIT 10").fetchall()
+        self.rows(self.orders_report,order_rows,lambda o:[o["number"],o["created_at"],o["customer"],{"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(o["status"],o["status"]),rub(o["total_kop"]/100)])
     def export(self):
         p,_=QFileDialog.getSaveFileName(self,"CSV","nursery.csv","CSV (*.csv)")
         if p:
