@@ -30,13 +30,13 @@ except ValueError as e:
 print("OK save error handling")
 
 # --- 2. PURCHASE operation via combo currentData ---
-def run_move(k, qty, costv=0.0, pricev=0.0):
+def run_move(k, qty, cost_value=0.0, price_value=0.0):
     o = m.ops[k]
     plant_combo=o["combo"]; plant_combo.setCurrentIndex(0)
     assert plant_combo.currentData() == plants[0]["id"], f"combo data lost: {plant_combo.currentData()}"
     o["qty"].setValue(qty)
-    if k=="PURCHASE": o["cost"].setValue(costv)
-    if k=="SALE": o["price"].setValue(pricev)
+    if k=="PURCHASE": o["cost"].setValue(cost_value)
+    if k=="SALE": o["price"].setValue(price_value)
     m.do_move_page(k)
 
 # monkeypatch messageboxes to auto-close
@@ -45,11 +45,11 @@ QMessageBox.information = staticmethod(lambda *_args, **_kwargs: QMessageBox.Ok)
 QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Ok)
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
 
-run_move("PURCHASE",10, costv=400.0)
+run_move("PURCHASE",10, cost_value=400.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==10 and p["cost"]==400.0, dict(p)
 print("OK purchase: qty=10, cost updated")
 
-run_move("SALE",3, pricev=1000.0)
+run_move("SALE",3, price_value=1000.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==7, dict(p)
 h = m.db.history(); sale=[x for x in h if x["kind"]=="SALE"][0]
 assert sale["price"]==1000.0 and sale["cost"]==400.0, dict(sale)
@@ -82,7 +82,7 @@ print("OK metric count =", m.metrics[0].text())
 
 # --- 5. Search filter + selected() id ---
 m.search.setText("Роза"); assert m.cat.rowCount()==1
-m.search.setText("неттакого"); assert m.cat.rowCount()==0
+m.search.setText("Несуществующее растение"); assert m.cat.rowCount()==0
 m.search.setText("")
 m.cat.selectRow(0); assert m.selected()==plants[0]["id"]
 print("OK search & selection")
