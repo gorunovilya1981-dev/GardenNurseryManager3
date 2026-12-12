@@ -40,11 +40,11 @@ class OrderService:
             if reserved: self.stock.reserve(order_id)
             self.recalculate(order_id); self._log(order_id,"item_added",f"Добавлена позиция: {item['name']}")
         return int(cur.lastrowid)
-    def recalculate(self, order_id: int, discount_type: str | None = None, discount_value: object = 0, delivery_kop: int | None = None) -> dict:
+    def recalculate(self, order_id: int, discount_type: str | None = None, discount_value: object | None = None, delivery_kop: int | None = None) -> dict:
         order=self._get(order_id)
         rows=self.conn.execute("SELECT * FROM order_items WHERE order_id=? ORDER BY sort_order,id",(order_id,)).fetchall()
         if discount_type is None: discount_type=order["order_discount_type"]
-        if not discount_value: discount_value=order["order_discount_value"]
+        if discount_value is None: discount_value=order["order_discount_value"]
         if delivery_kop is None: delivery_kop=order["delivery_cost_kop"]
         data=[{"qty":r["qty"],"unit_price_kop":r["unit_price_kop"],"discount_type":r["line_discount_type"],"discount_value":r["line_discount_value"]} for r in rows]
         totals=calculate_order(data,discount_type,discount_value,int(delivery_kop))
@@ -110,9 +110,8 @@ class OrderService:
                 updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                 (customer_id, json.dumps(customer_snapshot, ensure_ascii=False), address, comment,
                  internal_note, manager, discount_type, discount_value, order_id))
-        self.recalculate(order_id, discount_type, discount_value, delivery_cost_kop)
-        self._log(order_id, "header_updated", "Обновлены данные заказа")
-        self.conn.commit()
+            self.recalculate(order_id, discount_type, discount_value, delivery_cost_kop)
+            self._log(order_id, "header_updated", "Обновлены данные заказа")
 
     def remove_item(self, order_id: int, item_id: int):
         """Удаляет строку только из ещё редактируемого заказа."""
