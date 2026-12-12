@@ -103,7 +103,7 @@ print("summary:", s)
 out = os.path.join(tmp,"exp.csv")
 class FakeFD:
     @staticmethod
-    def get_save_file_name(*_args, **_kwargs): return (out, "CSV (*.csv)")
+    def get_save_file_name(*_args, **_kwargs): return out, "CSV (*.csv)"
 main.QFileDialog.getSaveFileName = FakeFD.get_save_file_name
 m.export()
 assert os.path.exists(out) and ";" in open(out,encoding="utf-8-sig").read()
