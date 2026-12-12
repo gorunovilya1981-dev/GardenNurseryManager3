@@ -88,7 +88,7 @@ class PlantForm(QDialog):
         self.price=QDoubleSpinBox();self.price.setMaximum(1e9);self.price.setDecimals(2);self.price.setValue(plant["price"] if plant else 0);self.num["price"]=self.price;form.addRow("Розница, ₽",self.price)
         self.notes=QTextEdit();self.notes.setFixedHeight(70);self.notes.setPlainText((plant["notes"] or "") if plant else "");form.addRow("Заметки",self.notes)
         row=QHBoxLayout();self.photoLabel=QLabel(Path(self.photo).name if self.photo else "Фото не выбрано");row.addWidget(self.photoLabel);b=QPushButton("Фото…");b.clicked.connect(self.pick);row.addWidget(b);lay.addLayout(row)
-        buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);lay.addWidget(buttons)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);lay.addWidget(buttons)
     def pick(self):
         f,_=QFileDialog.getOpenFileName(self,"Выберите фото","","Images (*.jpg *.png *.jpeg *.webp)")
         if f:
@@ -124,7 +124,7 @@ class Main(QMainWindow):
         titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Отчёты","Резервные копии","Настройки"]
         for t in titles:
             b=QPushButton("   "+t);b.setObjectName("nav");b.setCheckable(True);b.clicked.connect(lambda _,name=t:self.navigate(name));sl.addWidget(b);self.navButtons.append(b)
-        sl.addStretch();sl.addWidget(QLabel("Ваш помощник в питомнике",alignment=Qt.AlignCenter))
+        sl.addStretch();sl.addWidget(QLabel("Ваш помощник в питомнике",alignment=Qt.AlignmentFlag.AlignCenter))
         h.addWidget(side);h.addWidget(self.stack,1);self.setCentralWidget(central)
         self.pages["Главная"]=self.dashboard()
         self.pages["Каталог растений"]=self.catalog()
@@ -148,13 +148,13 @@ class Main(QMainWindow):
         for i,(label,icon) in enumerate([("Всего позиций","🌱"),("Продано сегодня","🛒"),("Выручка сегодня","💰"),("Прибыль за месяц","📈")]):
             f,v=self.card();v.addWidget(QLabel(icon+"  "+label));num=QLabel("—");num.setObjectName("metric");v.addWidget(num);v.addWidget(QLabel("Автоматическое обновление"));grid.addWidget(f,0,i);self.metrics.append(num)
         split=QHBoxLayout();l.addLayout(split,1)
-        f,v=self.card();v.addWidget(QLabel("Каталог (топ)"));self.pop=QTableWidget(0,4);self.pop.setHorizontalHeaderLabels(["Название","Горшок","Остаток","Цена"]);self.pop.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.pop.horizontalHeader().setStretchLastSection(False);self.pop.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.pop);split.addWidget(f,3)
-        f,v=self.card();v.addWidget(QLabel("Последние операции"));self.latest=QTableWidget(0,4);self.latest.setHorizontalHeaderLabels(["Дата","Операция","Растение","Сумма"]);self.latest.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.latest.horizontalHeader().setStretchLastSection(False);self.latest.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.latest);split.addWidget(f,2)
+        f,v=self.card();v.addWidget(QLabel("Каталог (топ)"));self.pop=QTableWidget(0,4);self.pop.setHorizontalHeaderLabels(["Название","Горшок","Остаток","Цена"]);self.pop.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.pop.horizontalHeader().setStretchLastSection(False);self.pop.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.pop);split.addWidget(f,3)
+        f,v=self.card();v.addWidget(QLabel("Последние операции"));self.latest=QTableWidget(0,4);self.latest.setHorizontalHeaderLabels(["Дата","Операция","Растение","Сумма"]);self.latest.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.latest.horizontalHeader().setStretchLastSection(False);self.latest.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.latest);split.addWidget(f,2)
         return w
     def catalog(self):
         w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
         row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
-        self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setColumnWidth(1,300);self.cat.horizontalHeader().setMinimumSectionSize(70);self.cat.setSelectionBehavior(QTableWidget.SelectRows);self.cat.setEditTriggers(QTableWidget.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
+        self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setColumnWidth(1,300);self.cat.horizontalHeader().setMinimumSectionSize(70);self.cat.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.cat.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
         row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Удалить");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
     def operation(self,kind,title):
         w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Розничная продажа","WRITE_OFF":"Списание растений"}[kind])
@@ -174,13 +174,13 @@ class Main(QMainWindow):
         btn.clicked.connect(lambda:self.do_move_page(kind));return w
     def stock(self):
         w,l=self.page();self.header(l,"Склад","Остатки и стоимость")
-        self.st=QTableWidget(0,6);self.st.setHorizontalHeaderLabels(["Растение","Категория","Контейнер","Шт.","Закупка","Стоимость остатков"]);self.st.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.st.horizontalHeader().setStretchLastSection(False);self.st.setColumnWidth(0,300);self.st.horizontalHeader().setMinimumSectionSize(70);self.st.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.st,1);return w
+        self.st=QTableWidget(0,6);self.st.setHorizontalHeaderLabels(["Растение","Категория","Контейнер","Шт.","Закупка","Стоимость остатков"]);self.st.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.st.horizontalHeader().setStretchLastSection(False);self.st.setColumnWidth(0,300);self.st.horizontalHeader().setMinimumSectionSize(70);self.st.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.st,1);return w
     def reports(self):
         w,l=self.page();self.header(l,"Отчёты","История операций и показатели")
-        self.report=QLabel();self.report.setObjectName("title");self.report.setWordWrap(True);l.addWidget(self.report);b=QPushButton("Экспорт CSV");b.clicked.connect(self.export);l.addWidget(b,alignment=Qt.AlignLeft)
-        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.hist.horizontalHeader().setStretchLastSection(False);self.hist.setColumnWidth(1,300);self.hist.horizontalHeader().setMinimumSectionSize(70);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1)
+        self.report=QLabel();self.report.setObjectName("title");self.report.setWordWrap(True);l.addWidget(self.report);b=QPushButton("Экспорт CSV");b.clicked.connect(self.export);l.addWidget(b,alignment=Qt.AlignmentFlag.AlignLeft)
+        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.hist.horizontalHeader().setStretchLastSection(False);self.hist.setColumnWidth(1,300);self.hist.horizontalHeader().setMinimumSectionSize(70);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1)
         self.order_report=QLabel();self.order_report.setWordWrap(True);l.addWidget(self.order_report)
-        self.orders_report=QTableWidget(0,5);self.orders_report.setHorizontalHeaderLabels(["Заказ","Дата","Покупатель","Статус","Итого"]);self.orders_report.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.orders_report.horizontalHeader().setStretchLastSection(False);self.orders_report.setMaximumHeight(190);l.addWidget(self.orders_report)
+        self.orders_report=QTableWidget(0,5);self.orders_report.setHorizontalHeaderLabels(["Заказ","Дата","Покупатель","Статус","Итого"]);self.orders_report.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.orders_report.horizontalHeader().setStretchLastSection(False);self.orders_report.setMaximumHeight(190);l.addWidget(self.orders_report)
         return w
     def backups(self):
         w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
@@ -195,14 +195,14 @@ class Main(QMainWindow):
             vals=fn(x)
             for c,val in enumerate(vals):
                 it=QTableWidgetItem(str(val) if val is not None else "")
-                if isinstance(val,(int,float))and c>0:it.setTextAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                if isinstance(val,(int,float))and c>0:it.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
                 table.setItem(r,c,it)
-            if table.item(r,0):table.item(r,0).setData(Qt.UserRole,x["id"])
+            if table.item(r,0):table.item(r,0).setData(Qt.ItemDataRole.UserRole,x["id"])
     def refresh_catalog(self):
         if hasattr(self,"cat"):self.rows(self.cat,self.db.plants(self.search.text()),lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["qty"],rub(p["cost"]),rub(p["price"])])
     def selected(self):
         r=self.cat.currentRow()
-        return self.cat.item(r,0).data(Qt.UserRole) if r>=0 and self.cat.item(r,0) else None
+        return self.cat.item(r,0).data(Qt.ItemDataRole.UserRole) if r>=0 and self.cat.item(r,0) else None
     def import_catalog(self):
         path,_=QFileDialog.getOpenFileName(self,"Импорт растений","","CSV/TXT (*.csv *.txt)")
         if not path:return
@@ -229,7 +229,7 @@ class Main(QMainWindow):
                 except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def delete(self):
         i=self.selected()
-        if i and QMessageBox.question(self,"Удалить","Удалить карточку растения? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.Yes:
+        if i and QMessageBox.question(self,"Удалить","Удалить карточку растения? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.StandardButton.Yes:
             self.db.c.execute("DELETE FROM plants WHERE id=?",(i,));self.db.c.commit();self.refresh()
     def do_move_page(self,k):
         o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
@@ -253,9 +253,9 @@ class Main(QMainWindow):
         for kind in ("PURCHASE","SALE","WRITE_OFF"):
             combo=self.ops[kind]["combo"];model=combo.model();sel=combo.currentData();txt=combo.currentText();model.clear()
             for p in plants:
-                it=QStandardItem(f'{p["name"]} • {p["qty"]} шт.');it.setData(p["id"],Qt.UserRole);model.appendRow(it)
+                it=QStandardItem(f'{p["name"]} • {p["qty"]} шт.');it.setData(p["id"],Qt.ItemDataRole.UserRole);model.appendRow(it)
             for i in range(model.rowCount()):
-                if model.item(i).data(Qt.UserRole)==sel:combo.setCurrentIndex(i);break
+                if model.item(i).data(Qt.ItemDataRole.UserRole)==sel:combo.setCurrentIndex(i);break
             else:
                 combo.setCurrentIndex(-1);combo.setEditText(txt)
         s=self.db.summary()
