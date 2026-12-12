@@ -70,7 +70,7 @@ class OrderEditor(QDialog):
         form.addRow("Комментарий клиенту",self.comment); form.addRow("Внутренняя заметка",self.internal)
         group=QGroupBox("Позиции"); gl=QVBoxLayout(group)
         self.model=RecordsModel([("name_snapshot","Наименование"),("qty","Кол-во"),("unit_price_kop","Цена, коп."),("line_discount_kop","Скидка, коп."),("line_net_kop","Итого, коп.")])
-        self.table=QTableView(); self.table.setModel(self.model); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); gl.addWidget(self.table)
+        self.table=QTableView(); self.table.setModel(self.model); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); gl.addWidget(self.table)
         actions=QHBoxLayout(); add=QPushButton("Добавить позицию"); remove=QPushButton("Удалить позицию"); actions.addWidget(add); actions.addWidget(remove); actions.addStretch(); gl.addLayout(actions); root.addWidget(group,1)
         add.clicked.connect(self.add_item); remove.clicked.connect(self.remove_item)
         self.total=QLabel(); self.total.setStyleSheet("font-size:15pt;font-weight:bold;color:#234b2b"); root.addWidget(self.total)
@@ -132,7 +132,7 @@ class OrdersPage(QWidget):
         for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition),("Предпросмотр",self.preview_order),("Печать",self.print_order),("Сохранить PDF",self.export_pdf)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar)
         self.model=RecordsModel([("number","Номер"),("created_at","Создан"),("customer_name","Покупатель"),("status_label","Статус"),("payment_status","Оплата"),("total_label","Итого")])
-        self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); root.addWidget(self.table,1); self.refresh()
+        self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
     def selected(self):
         idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
     def refresh(self,*_):
