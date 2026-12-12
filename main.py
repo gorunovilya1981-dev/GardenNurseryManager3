@@ -25,9 +25,10 @@ def backup():
         old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda backup_path:backup_path.stat().st_mtime,reverse=True)
         for backup_path in old[30:]:
             try:backup_path.unlink()
-            except:pass
+            except OSError as cleanup_error:
+                print("Backup cleanup:", cleanup_error)
         return f
-    except Exception as e:
+    except (sqlite3.Error, OSError) as e:
         print("Backup:",e);return None
 
 class DBStore:
