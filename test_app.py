@@ -105,8 +105,8 @@ import tempfile as tf
 out = os.path.join(tmp,"exp.csv")
 class FakeFD:
     @staticmethod
-    def getSaveFileName(*_args, **_kwargs): return (out, "CSV (*.csv)")
-main.QFileDialog.getSaveFileName = FakeFD.getSaveFileName
+    def get_save_file_name(*_args, **_kwargs): return (out, "CSV (*.csv)")
+main.QFileDialog.getSaveFileName = FakeFD.get_save_file_name
 m.export()
 assert os.path.exists(out) and ";" in open(out,encoding="utf-8-sig").read()
 print("OK CSV export")
