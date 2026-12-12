@@ -42,7 +42,7 @@ class DBStore:
         s="%"+q+"%"
         return self.c.execute("SELECT * FROM plants WHERE name LIKE ? OR sku LIKE ? OR latin LIKE ? OR category LIKE ? ORDER BY name",(s,s,s,s)).fetchall()
     def get(self,i):return self.c.execute("SELECT * FROM plants WHERE id=?",(i,)).fetchone()
-    def save(self,d,i=None):
+    def save(self,d: tuple[str | int | float, ...],i=None):
         try:
             if i:
                 current=self.get(i)
@@ -96,7 +96,14 @@ class PlantForm(QDialog):
             try:
                 dst=PHOTOS/(datetime.now().strftime("%Y%m%d_%H%M%S_")+Path(f).name);shutil.copy2(f,dst);self.photo=str(dst);self.photoLabel.setText(dst.name)
             except Exception as e:QMessageBox.warning(self,"Ошибка","Не удалось скопировать фото: "+str(e))
-    def data(self):return tuple(self.ed[k].text().strip() for k in self.keys)+(self.num["qty"].value(),self.num["cost"].value(),self.num["price"].value(),self.photo,self.notes.toPlainText())
+    def data(self) -> tuple[str | int | float, ...]:
+        return tuple(self.ed[k].text().strip() for k in self.keys) + (
+            self.num["qty"].value(),
+            self.num["cost"].value(),
+            self.num["price"].value(),
+            self.photo,
+            self.notes.toPlainText(),
+        )
     def accept(self):
         # название обязательно (в БД поле NOT NULL)
         if not self.ed["name"].text().strip():
