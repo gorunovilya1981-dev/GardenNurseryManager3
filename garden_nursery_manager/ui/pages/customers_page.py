@@ -1,0 +1,52 @@
+"""Страница покупателей с поиском, архивированием и адресами."""
+from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QInputDialog,QCheckBox,QHeaderView
+from PySide6.QtCore import Qt
+from ...services.customer_service import CustomerService
+from ..widgets.customer_form import CustomerForm
+from ..widgets.table_model import RecordsModel
+class CustomersPage(QWidget):
+    def __init__(self,conn,parent=None):
+        super().__init__(parent); self.service=CustomerService(conn); self.conn=conn
+        root=QVBoxLayout(self); title=QLabelProxy("Покупатели"); root.addWidget(title)
+        bar=QHBoxLayout(); self.search=QLineEdit(); self.search.setPlaceholderText("Поиск по ФИО, телефону, email или адресу…"); self.search.textChanged.connect(self.refresh); bar.addWidget(self.search,1)
+        self.archived=QCheckBox("Показывать архив"); self.archived.stateChanged.connect(self.refresh); bar.addWidget(self.archived)
+        for label,slot in [("＋ Добавить",self.add),("Редактировать",self.edit),("Адрес",self.address),("В архив",self.archive),("Экспорт CSV",self.export)]:
+            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        root.addLayout(bar); self.model=RecordsModel([("full_name","Покупатель"),("phone","Телефон"),("email","Email"),("client_type","Тип"),("personal_discount_pct","Скидка, %"),("is_archived","Архив")]); self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QTableView.SelectRows); self.table.setSelectionMode(QTableView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); root.addWidget(self.table,1); self.refresh()
+    def selected(self):
+        idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
+    def refresh(self,*_): self.model.set_rows(self.service.search(self.search.text().strip(),self.archived.isChecked()))
+    def add(self):
+        dlg=CustomerForm(self)
+        if dlg.exec():
+            try:
+                data=dlg.data(); duplicates=self.service.find_duplicates(data["phone"])
+                if duplicates and QMessageBox.question(self,"Возможный дубль",f"Найдено совпадений по телефону: {len(duplicates)}. Всё равно сохранить?")!=QMessageBox.Yes:return
+                self.service.save(data); self.refresh()
+            except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
+    def edit(self):
+        row=self.selected()
+        if not row:return
+        dlg=CustomerForm(self,row)
+        if dlg.exec():
+            try:self.service.save(dlg.data(),row["id"]); self.refresh()
+            except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
+    def address(self):
+        row=self.selected()
+        if not row:return
+        value,ok=QInputDialog.getText(self,"Адрес доставки","Введите адрес:")
+        if ok and value.strip():
+            primary=QMessageBox.question(self,"Основной адрес","Сделать адрес основным?")==QMessageBox.Yes
+            try:self.service.add_address(row["id"],value,primary); QMessageBox.information(self,"Адрес","Адрес сохранён.")
+            except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
+    def archive(self):
+        row=self.selected()
+        if row and QMessageBox.question(self,"Архив","Переместить покупателя в архив?")==QMessageBox.Yes:self.service.archive(row["id"]); self.refresh()
+    def export(self):
+        path,_=QFileDialog.getSaveFileName(self,"Экспорт покупателей","customers.csv","CSV (*.csv)")
+        if path:
+            try:self.service.export_csv(path); QMessageBox.information(self,"Экспорт","Список покупателей сохранён.")
+            except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
+class QLabelProxy(QWidget):
+    def __init__(self,text):
+        super().__init__(); from PySide6.QtWidgets import QHBoxLayout,QLabel; l=QHBoxLayout(self); l.setContentsMargins(0,0,0,4); x=QLabel(text); x.setStyleSheet("font-size:20pt;font-weight:bold;color:#234b2b"); l.addWidget(x)
