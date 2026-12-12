@@ -4,6 +4,9 @@ from datetime import datetime
 from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel, QStandardItem
+from garden_nursery_manager.db.migrations import migrate
+from garden_nursery_manager.ui.pages.customers_page import CustomersPage
+from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
@@ -29,6 +32,7 @@ class DBStore:
     def __init__(self):
         self.c=sqlite3.connect(DB);self.c.row_factory=sqlite3.Row
         self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript("""CREATE TABLE IF NOT EXISTS plants(id INTEGER PRIMARY KEY,sku TEXT UNIQUE,name TEXT NOT NULL,latin TEXT,variety TEXT,category TEXT,height TEXT,age TEXT,pot TEXT,qty INTEGER DEFAULT 0,cost REAL DEFAULT 0,price REAL DEFAULT 0,photo TEXT,notes TEXT);
         CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY,plant_id INTEGER,kind TEXT,qty INTEGER,cost REAL,price REAL,note TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);""");self.c.commit()
     def plants(self,q=""):
@@ -52,8 +56,8 @@ class DBStore:
         self.c.commit()
     def summary(self):
         a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants").fetchone()
-        b=self.c.execute("SELECT SUM(qty) sold,SUM(qty*price) revenue,SUM(qty*(price-cost)) profit FROM moves WHERE kind='SALE' AND date(created)=date('now','localtime')").fetchone()
-        m=self.c.execute("SELECT SUM(qty*price) revenue,SUM(qty*(price-cost)) profit FROM moves WHERE kind='SALE' AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')").fetchone()
+        b=self.c.execute("SELECT SUM(qty) sold_today,SUM(qty*price) revenue_today,SUM(qty*(price-cost)) profit_today FROM moves WHERE kind='SALE' AND date(created)=date('now','localtime')").fetchone()
+        m=self.c.execute("SELECT SUM(qty*price) revenue_month,SUM(qty*(price-cost)) profit_month FROM moves WHERE kind='SALE' AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')").fetchone()
         return dict(a)|dict(b)|dict(m)
     def history(self):
         # LEFT JOIN: история операций сохраняется даже после удаления карточки растения
@@ -93,12 +97,12 @@ class PlantForm(QDialog):
 
 class Main(QMainWindow):
     def __init__(self):
-        super().__init__();self.db=DBStore();self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
+        super().__init__();self.db=DBStore();migrate(self.db.c,DB);self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
         central=QWidget();h=QHBoxLayout(central);h.setContentsMargins(0,0,0,0);h.setSpacing(0)
         side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
         brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
         self.stack=QStackedWidget();self.pages={};self.navButtons=[];self.ops={}
-        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Отчёты","Резервные копии"]
+        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Отчёты","Резервные копии"]
         for t in titles:
             b=QPushButton("   "+t);b.setObjectName("nav");b.setCheckable(True);b.clicked.connect(lambda _,name=t:self.navigate(name));sl.addWidget(b);self.navButtons.append(b)
         sl.addStretch();sl.addWidget(QLabel("Ваш помощник в питомнике",alignment=Qt.AlignCenter))
@@ -106,7 +110,7 @@ class Main(QMainWindow):
         self.pages["Главная"]=self.dashboard()
         self.pages["Каталог растений"]=self.catalog()
         for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
-        self.pages["Склад"]=self.stock();self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups()
+        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups()
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
     def page(self):
@@ -221,14 +225,14 @@ class Main(QMainWindow):
             else:
                 combo.setCurrentIndex(-1);combo.setEditText(txt)
         s=self.db.summary()
-        for widget,val in zip(self.metrics,[s["count"] or 0,s["sold"] or 0,rub(s["revenue"]),rub(s["profit"])]):widget.setText(str(val))
+        for widget,val in zip(self.metrics,[s["count"] or 0,s["sold_today"] or 0,rub(s["revenue_today"]),rub(s["profit_month"])]):widget.setText(str(val))
         top=sorted(plants,key=lambda p:(p["qty"] or 0)*(p["price"] or 0),reverse=True)
         self.rows(self.pop,top[:8],lambda p:[p["name"],p["pot"],p["qty"],rub(p["price"])])
         self.rows(self.st,plants,lambda p:[p["name"],p["category"],p["pot"],p["qty"],rub(p["cost"]),rub((p["qty"] or 0)*(p["cost"] or 0))])
         hist=self.db.history()
         self.rows(self.latest,hist[:8],lambda m:[(m["created"] or "")[-8:],KINDS.get(m["kind"],m["kind"]),m["name"] or "—",rub(m["qty"]*(m["price"] if m["kind"]=="SALE" else m["cost"]))])
         self.rows(self.hist,hist,lambda m:[m["created"],m["name"] or "—",KINDS.get(m["kind"],m["kind"]),m["qty"],rub(m["cost"]),rub(m["price"]),m["note"]])
-        self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка за месяц: {rub(s["revenue"])} • Прибыль за месяц: {rub(s["profit"])}')
+        self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка сегодня: {rub(s["revenue_today"])} • Прибыль сегодня: {rub(s["profit_today"])}\nВыручка за месяц: {rub(s["revenue_month"])} • Прибыль за месяц: {rub(s["profit_month"])}')
     def export(self):
         p,_=QFileDialog.getSaveFileName(self,"CSV","nursery.csv","CSV (*.csv)")
         if p:
