@@ -46,7 +46,7 @@ class CustomerService:
         if client_type: sql += " AND c.client_type=?"; args.append(client_type)
         return self.conn.execute(sql+" ORDER BY c.full_name", args).fetchall()
     def export_csv(self, path: str | Path) -> None:
-        """Экспортирует клиентов с разделителем ; и BOM UTF-8."""
+        """Экспортирует клиентов с разделителем «;» и BOM UTF-8."""
         with open(path, "w", newline="", encoding="utf-8-sig") as stream:
             writer = csv.writer(stream, delimiter=";")
             writer.writerow(["ФИО","Телефон","Email","Тип","ИНН","Скидка, %","Архив"])
