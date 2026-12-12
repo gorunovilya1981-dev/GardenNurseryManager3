@@ -33,7 +33,7 @@ class OrderService:
         order=self._get(order_id)
         if order["status"] not in EDITABLE: raise ValueError("Состав заказа после отгрузки изменять нельзя")
         if float(item["qty"])<=0: raise ValueError("Количество должно быть больше нуля")
-        with self.conn:
+        with self._transaction():
             reserved = order["status"] in ("confirmed", "assembled")
             if reserved: self.stock.release(order_id)
             cur=self.conn.execute("""INSERT INTO order_items(order_id,plant_id,sku_snapshot,name_snapshot,latin_snapshot,variety_snapshot,pot_snapshot,qty,unit_price_kop,unit_cost_kop,line_discount_type,line_discount_value,note,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(order_id,item.get("plant_id"),item.get("sku"),item["name"],item.get("latin"),item.get("variety"),item.get("pot"),item["qty"],int(item["unit_price_kop"]),int(item.get("unit_cost_kop",0)),item.get("discount_type"),float(item.get("discount_value",0)),item.get("note"),int(item.get("sort_order",0))))
@@ -48,7 +48,7 @@ class OrderService:
         if delivery_kop is None: delivery_kop=order["delivery_cost_kop"]
         data=[{"qty":r["qty"],"unit_price_kop":r["unit_price_kop"],"discount_type":r["line_discount_type"],"discount_value":r["line_discount_value"]} for r in rows]
         totals=calculate_order(data,discount_type,discount_value,int(delivery_kop))
-        with self.conn:
+        with self._transaction():
             for row,calc in zip(rows,totals["lines"]):
                 self.conn.execute("UPDATE order_items SET line_gross_kop=?,line_discount_kop=?,line_net_kop=?,allocated_order_discount_kop=? WHERE id=?",(calc["line_gross_kop"],calc["line_discount_kop"],calc["line_net_kop"],calc["allocated_order_discount_kop"],row["id"]))
             self.conn.execute("""UPDATE orders SET subtotal_gross_kop=?,line_discount_total_kop=?,order_discount_type=?,order_discount_value=?,order_discount_kop=?,delivery_cost_kop=?,total_kop=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",(totals["subtotal_gross_kop"],totals["line_discount_total_kop"],discount_type,float(discount_value or 0),totals["order_discount_kop"],delivery_kop,totals["total_kop"],order_id))
@@ -56,7 +56,7 @@ class OrderService:
     def transition(self, order_id: int, target: str, allow_negative: bool = False, reason: str = "") -> None:
         order=self._get(order_id); current=order["status"]
         if target not in TRANSITIONS.get(current,set()): raise ValueError(f"Недопустимый переход: {current} → {target}")
-        with self.conn:
+        with self._transaction():
             if target=="confirmed": self.stock.reserve(order_id,allow_negative)
             elif target=="shipped": self.stock.ship(order_id)
             elif target=="cancelled":
@@ -104,7 +104,7 @@ class OrderService:
             raise ValueError("Этот заказ уже нельзя редактировать")
         if delivery_cost_kop < 0:
             raise ValueError("Стоимость доставки не может быть отрицательной")
-        with self.conn:
+        with self._transaction():
             self.conn.execute("""UPDATE orders SET customer_id=?,customer_snapshot_json=?,address_text=?,
                 comment=?,internal_note=?,manager=?,order_discount_type=?,order_discount_value=?,
                 updated_at=CURRENT_TIMESTAMP WHERE id=?""",
@@ -119,7 +119,7 @@ class OrderService:
         order = self._get(order_id)
         if order["status"] not in EDITABLE:
             raise ValueError("Состав заказа после отгрузки изменять нельзя")
-        with self.conn:
+        with self._transaction():
             reserved = order["status"] in ("confirmed", "assembled")
             if reserved: self.stock.release(order_id)
             self.conn.execute("DELETE FROM order_items WHERE id=? AND order_id=?", (item_id, order_id))
