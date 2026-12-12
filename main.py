@@ -7,6 +7,7 @@ from PySide6.QtGui import QStandardItemModel, QStandardItem
 from garden_nursery_manager.db.migrations import migrate
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
+from garden_nursery_manager.ui.pages.settings_page import SettingsPage
 
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
@@ -107,7 +108,7 @@ class Main(QMainWindow):
         side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
         brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
         self.stack=QStackedWidget();self.pages={};self.navButtons=[];self.ops={}
-        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Отчёты","Резервные копии"]
+        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Отчёты","Резервные копии","Настройки"]
         for t in titles:
             b=QPushButton("   "+t);b.setObjectName("nav");b.setCheckable(True);b.clicked.connect(lambda _,name=t:self.navigate(name));sl.addWidget(b);self.navButtons.append(b)
         sl.addStretch();sl.addWidget(QLabel("Ваш помощник в питомнике",alignment=Qt.AlignCenter))
@@ -115,7 +116,7 @@ class Main(QMainWindow):
         self.pages["Главная"]=self.dashboard()
         self.pages["Каталог растений"]=self.catalog()
         for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
-        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups()
+        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
     def page(self):
