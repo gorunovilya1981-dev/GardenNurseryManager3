@@ -133,12 +133,15 @@ class Main(QMainWindow):
         self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
-    def page(self):
+    @staticmethod
+    def page():
         w=QWidget();w.setObjectName("page");l=QVBoxLayout(w);l.setContentsMargins(20,18,20,18);l.setSpacing(12);return w,l
-    def header(self,l,title,sub=""):
+    @staticmethod
+    def header(l,title,sub=""):
         x=QLabel(title);x.setObjectName("title");l.addWidget(x)
         if sub:y=QLabel(sub);y.setStyleSheet("color:#68776a");l.addWidget(y)
-    def card(self):
+    @staticmethod
+    def card():
         f=QFrame();f.setObjectName("card");v=QVBoxLayout(f);v.setContentsMargins(14,12,14,12);return f,v
     def navigate(self,t):
         self.stack.setCurrentWidget(self.pages[t])
@@ -190,7 +193,8 @@ class Main(QMainWindow):
         f=backup()
         if f:QMessageBox.information(self,"Резервные копии","Копия сохранена:\n"+str(f))
         else:QMessageBox.warning(self,"Резервные копии","Не удалось создать копию (см. консоль)")
-    def rows(self,table,data,fn):
+    @staticmethod
+    def rows(table,data,fn):
         table.setRowCount(len(data))
         for r,x in enumerate(data):
             vals=fn(x)
