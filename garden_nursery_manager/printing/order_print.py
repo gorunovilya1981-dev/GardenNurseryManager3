@@ -135,8 +135,9 @@ class OrderPrintService:
 
     def autosave(self, order_id: int):
         if self.settings.get("pdf_autosave_enabled","0")!="1": return None
-        directory=Path(self.settings.get("pdf_autosave_dir","") or "")
-        if not str(directory): return None
+        directory_value=(self.settings.get("pdf_autosave_dir","") or "").strip()
+        if not directory_value: return None
+        directory=Path(directory_value)
         directory.mkdir(parents=True,exist_ok=True)
         order=self.conn.execute("SELECT number FROM orders WHERE id=?",(order_id,)).fetchone()
         if not order: return None
