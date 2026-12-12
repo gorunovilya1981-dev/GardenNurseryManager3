@@ -1,0 +1,63 @@
+"""Создание заказов, редактирование и управление статусами."""
+import json
+import sqlite3
+from datetime import datetime
+from .number_service import next_order_number
+from .discount_service import calculate_order
+from .money_service import from_kopecks
+from .stock_service import StockService
+
+TRANSITIONS = {"draft":{"confirmed","cancelled"},"confirmed":{"assembled","cancelled"},"assembled":{"shipped","cancelled"},"shipped":{"delivered","cancelled"},"delivered":{"completed","cancelled"},"completed":set(),"cancelled":set()}
+EDITABLE = {"draft","confirmed","assembled"}
+
+class OrderService:
+    """Оркестратор жизненного цикла заказа и складских транзакций."""
+    def __init__(self, conn: sqlite3.Connection): self.conn=conn; self.stock=StockService(conn)
+    def create(self, customer_id: int | None = None, customer_snapshot: dict | None = None, manager: str | None = None) -> int:
+        with self.conn:
+            number=next_order_number(self.conn)
+            cur=self.conn.execute("INSERT INTO orders(number,status,payment_status,customer_id,customer_snapshot_json,manager) VALUES(?,'draft','unpaid',?,?,?)",(number,customer_id,json.dumps(customer_snapshot or {},ensure_ascii=False),manager))
+            oid=int(cur.lastrowid); self._log(oid,"created",f"Создан заказ {number}")
+        return oid
+    def add_item(self, order_id: int, item: dict) -> int:
+        order=self._get(order_id)
+        if order["status"] not in EDITABLE: raise ValueError("Состав заказа после отгрузки изменять нельзя")
+        if float(item["qty"])<=0: raise ValueError("Количество должно быть больше нуля")
+        cur=self.conn.execute("""INSERT INTO order_items(order_id,plant_id,sku_snapshot,name_snapshot,latin_snapshot,variety_snapshot,pot_snapshot,qty,unit_price_kop,unit_cost_kop,line_discount_type,line_discount_value,note,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(order_id,item.get("plant_id"),item.get("sku"),item["name"],item.get("latin"),item.get("variety"),item.get("pot"),item["qty"],int(item["unit_price_kop"]),int(item.get("unit_cost_kop",0)),item.get("discount_type"),float(item.get("discount_value",0)),item.get("note"),int(item.get("sort_order",0))))
+        self.recalculate(order_id); self._log(order_id,"item_added",f"Добавлена позиция: {item['name']}"); self.conn.commit(); return int(cur.lastrowid)
+    def recalculate(self, order_id: int, discount_type: str | None = None, discount_value: object = 0, delivery_kop: int | None = None) -> dict:
+        order=self._get(order_id)
+        rows=self.conn.execute("SELECT * FROM order_items WHERE order_id=? ORDER BY sort_order,id",(order_id,)).fetchall()
+        if discount_type is None: discount_type=order["order_discount_type"]
+        if not discount_value: discount_value=order["order_discount_value"]
+        if delivery_kop is None: delivery_kop=order["delivery_cost_kop"]
+        data=[{"qty":r["qty"],"unit_price_kop":r["unit_price_kop"],"discount_type":r["line_discount_type"],"discount_value":r["line_discount_value"]} for r in rows]
+        totals=calculate_order(data,discount_type,discount_value,int(delivery_kop))
+        with self.conn:
+            for row,calc in zip(rows,totals["lines"]):
+                self.conn.execute("UPDATE order_items SET line_gross_kop=?,line_discount_kop=?,line_net_kop=?,allocated_order_discount_kop=? WHERE id=?",(calc["line_gross_kop"],calc["line_discount_kop"],calc["line_net_kop"],calc["allocated_order_discount_kop"],row["id"]))
+            self.conn.execute("""UPDATE orders SET subtotal_gross_kop=?,line_discount_total_kop=?,order_discount_type=?,order_discount_value=?,order_discount_kop=?,delivery_cost_kop=?,total_kop=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",(totals["subtotal_gross_kop"],totals["line_discount_total_kop"],discount_type,float(discount_value or 0),totals["order_discount_kop"],delivery_kop,totals["total_kop"],order_id))
+        return totals
+    def transition(self, order_id: int, target: str, allow_negative: bool = False, reason: str = "") -> None:
+        order=self._get(order_id); current=order["status"]
+        if target not in TRANSITIONS.get(current,set()): raise ValueError(f"Недопустимый переход: {current} → {target}")
+        with self.conn:
+            if target=="confirmed": self.stock.reserve(order_id,allow_negative)
+            elif target=="shipped": self.stock.ship(order_id)
+            elif target=="cancelled":
+                if current in ("confirmed","assembled"): self.stock.release(order_id)
+                elif current in ("shipped","delivered"): self.stock.return_shipped(order_id)
+            timestamp={"confirmed":"confirmed_at","assembled":"assembled_at","shipped":"shipped_at","delivered":"delivered_at","completed":"completed_at","cancelled":"cancelled_at"}.get(target)
+            if timestamp: self.conn.execute(f"UPDATE orders SET status=?,{timestamp}=CURRENT_TIMESTAMP,cancel_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(target,reason,order_id))
+            else: self.conn.execute("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(target,order_id))
+            self._log(order_id,"status",f"{current} → {target}" + (f": {reason}" if reason else ""))
+    def delete_draft(self, order_id: int) -> None:
+        order=self._get(order_id)
+        if order["status"]!="draft": raise ValueError("Удалить можно только черновик; проведённый заказ необходимо отменить")
+        self.conn.execute("DELETE FROM orders WHERE id=?",(order_id,)); self.conn.commit()
+    def _get(self, order_id: int):
+        row=self.conn.execute("SELECT * FROM orders WHERE id=?",(order_id,)).fetchone()
+        if row is None: raise ValueError("Заказ не найден")
+        return row
+    def _log(self, order_id: int, action: str, details: str) -> None:
+        self.conn.execute("INSERT INTO order_changes(order_id,action,details_json) VALUES(?,?,?)",(order_id,action,json.dumps({"description":details},ensure_ascii=False)))
