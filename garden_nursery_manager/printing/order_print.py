@@ -3,10 +3,9 @@ from __future__ import annotations
 import html
 from datetime import datetime
 from pathlib import Path
-from PySide6.QtCore import QMarginsF
 from PySide6.QtGui import QTextDocument, QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog, QPrintDialog
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
 from ..services.settings_service import SettingsService
 
 ONES = ("ноль","один","два","три","четыре","пять","шесть","семь","восемь","девять")
@@ -97,29 +96,29 @@ class OrderPrintService:
         </body></html>"""
         doc=QTextDocument()
         doc.setHtml(html_doc)
-        doc.setPageSize(QPageSize(QPageSize.A4))
+        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
         return doc
 
     def preview(self, order_id: int, parent=None, internal: bool=False):
-        printer=QPrinter(QPrinter.HighResolution)
-        printer.setPageOrientation(QPageLayout.Portrait)
+        printer=QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
         dialog=QPrintPreviewDialog(printer,parent)
         doc=self.document(order_id,internal)
         dialog.paintRequested.connect(doc.print_)
         dialog.exec()
 
     def print_dialog(self, order_id: int, parent=None, internal: bool=False):
-        printer=QPrinter(QPrinter.HighResolution)
-        printer.setPageOrientation(QPageLayout.Portrait)
+        printer=QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
         dialog=QPrintDialog(printer,parent)
-        if dialog.exec()==QPrintDialog.Accepted:
+        if dialog.exec()==QPrintDialog.DialogCode.Accepted:
             self.document(order_id,internal).print_(printer)
 
     def save_pdf(self, order_id: int, path: str, internal: bool=False):
-        printer=QPrinter(QPrinter.HighResolution)
-        printer.setOutputFormat(QPrinter.PdfFormat)
+        printer=QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(path)
-        printer.setPageOrientation(QPageLayout.Portrait)
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
         self.document(order_id,internal).print_(printer)
         return path
 
