@@ -114,7 +114,7 @@ class OrdersPage(QWidget):
         idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
     def refresh(self,*_):
         rows=self.service.list_orders(self.search.text().strip(),self.filter.currentData())
-        self.model.set_rows([dict(x)|{"status_label":STATUS.get(x["status"],x["status"]),"total_label":rub((x["total_kop"] or 0)/100)} for x in rows])
+        self.model.set_rows([dict(x)|{"status_label":STATUS.get(x["status"],x["status"]),"payment_status":PAY.get(x["payment_status"],x["payment_status"]),"total_label":rub((x["total_kop"] or 0)/100)} for x in rows])
     def create_order(self):
         customer=self.conn.execute("SELECT * FROM customers WHERE is_archived=0 ORDER BY id DESC LIMIT 1").fetchone()
         snapshot={"full_name":customer["full_name"],"phone":customer["phone"]} if customer else {}
@@ -143,6 +143,8 @@ class OrdersPage(QWidget):
                 if "Недостаточно" not in str(exc) or QMessageBox.question(self,"Недостаточно остатка",str(exc)+"\nРазрешить подтверждение с отрицательным доступным остатком?")!=QMessageBox.Yes:
                     QMessageBox.warning(self,"Заказ не подтверждён",str(exc)); return
                 allow=True
+                try:self.service.transition(row["id"],target,allow_negative=True)
+                except Exception as retry_exc:QMessageBox.warning(self,"Ошибка подтверждения",str(retry_exc)); return
         else:
             if target=="cancelled":
                 reason,ok=QInputDialog.getText(self,"Отмена заказа","Причина отмены:")
