@@ -32,8 +32,8 @@ print("OK save error handling")
 # --- 2. PURCHASE operation via combo currentData ---
 def run_move(k, qty, costv=0.0, pricev=0.0):
     o = m.ops[k]
-    combo=o["combo"]; combo.setCurrentIndex(0)
-    assert combo.currentData() == plants[0]["id"], f"combo data lost: {combo.currentData()}"
+    plant_combo=o["combo"]; plant_combo.setCurrentIndex(0)
+    assert plant_combo.currentData() == plants[0]["id"], f"combo data lost: {plant_combo.currentData()}"
     o["qty"].setValue(qty)
     if k=="PURCHASE": o["cost"].setValue(costv)
     if k=="SALE": o["price"].setValue(pricev)
