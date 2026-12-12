@@ -23,8 +23,13 @@ class OrderService:
         order=self._get(order_id)
         if order["status"] not in EDITABLE: raise ValueError("Состав заказа после отгрузки изменять нельзя")
         if float(item["qty"])<=0: raise ValueError("Количество должно быть больше нуля")
-        cur=self.conn.execute("""INSERT INTO order_items(order_id,plant_id,sku_snapshot,name_snapshot,latin_snapshot,variety_snapshot,pot_snapshot,qty,unit_price_kop,unit_cost_kop,line_discount_type,line_discount_value,note,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(order_id,item.get("plant_id"),item.get("sku"),item["name"],item.get("latin"),item.get("variety"),item.get("pot"),item["qty"],int(item["unit_price_kop"]),int(item.get("unit_cost_kop",0)),item.get("discount_type"),float(item.get("discount_value",0)),item.get("note"),int(item.get("sort_order",0))))
-        self.recalculate(order_id); self._log(order_id,"item_added",f"Добавлена позиция: {item['name']}"); self.conn.commit(); return int(cur.lastrowid)
+        with self.conn:
+            reserved = order["status"] in ("confirmed", "assembled")
+            if reserved: self.stock.release(order_id)
+            cur=self.conn.execute("""INSERT INTO order_items(order_id,plant_id,sku_snapshot,name_snapshot,latin_snapshot,variety_snapshot,pot_snapshot,qty,unit_price_kop,unit_cost_kop,line_discount_type,line_discount_value,note,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(order_id,item.get("plant_id"),item.get("sku"),item["name"],item.get("latin"),item.get("variety"),item.get("pot"),item["qty"],int(item["unit_price_kop"]),int(item.get("unit_cost_kop",0)),item.get("discount_type"),float(item.get("discount_value",0)),item.get("note"),int(item.get("sort_order",0))))
+            if reserved: self.stock.reserve(order_id)
+            self.recalculate(order_id); self._log(order_id,"item_added",f"Добавлена позиция: {item['name']}")
+        return int(cur.lastrowid)
     def recalculate(self, order_id: int, discount_type: str | None = None, discount_value: object = 0, delivery_kop: int | None = None) -> dict:
         order=self._get(order_id)
         rows=self.conn.execute("SELECT * FROM order_items WHERE order_id=? ORDER BY sort_order,id",(order_id,)).fetchall()
@@ -105,6 +110,9 @@ class OrderService:
         if order["status"] not in EDITABLE:
             raise ValueError("Состав заказа после отгрузки изменять нельзя")
         with self.conn:
+            reserved = order["status"] in ("confirmed", "assembled")
+            if reserved: self.stock.release(order_id)
             self.conn.execute("DELETE FROM order_items WHERE id=? AND order_id=?", (item_id, order_id))
+            if reserved: self.stock.reserve(order_id)
             self.recalculate(order_id)
             self._log(order_id, "item_removed", f"Удалена позиция {item_id}")
