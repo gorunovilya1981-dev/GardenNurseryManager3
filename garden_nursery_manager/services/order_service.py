@@ -1,5 +1,7 @@
 """Создание заказов, редактирование и управление статусами."""
 import json
+from contextlib import contextmanager
+from itertools import count
 import sqlite3
 from datetime import datetime
 from .number_service import next_order_number
@@ -12,9 +14,17 @@ EDITABLE = {"draft","confirmed","assembled"}
 
 class OrderService:
     """Оркестратор жизненного цикла заказа и складских транзакций."""
-    def __init__(self, conn: sqlite3.Connection): self.conn=conn; self.stock=StockService(conn)
+    def __init__(self, conn: sqlite3.Connection): self.conn=conn; self.stock=StockService(conn); self._savepoints=count(1)
+    @contextmanager
+    def _transaction(self):
+        name=f"order_{next(self._savepoints)}"
+        self.conn.execute(f"SAVEPOINT {name}")
+        try: yield
+        except Exception:
+            self.conn.execute(f"ROLLBACK TO {name}"); self.conn.execute(f"RELEASE {name}"); raise
+        else: self.conn.execute(f"RELEASE {name}")
     def create(self, customer_id: int | None = None, customer_snapshot: dict | None = None, manager: str | None = None) -> int:
-        with self.conn:
+        with self._transaction():
             number=next_order_number(self.conn)
             cur=self.conn.execute("INSERT INTO orders(number,status,payment_status,customer_id,customer_snapshot_json,manager) VALUES(?,'draft','unpaid',?,?,?)",(number,customer_id,json.dumps(customer_snapshot or {},ensure_ascii=False),manager))
             oid=int(cur.lastrowid); self._log(oid,"created",f"Создан заказ {number}")
