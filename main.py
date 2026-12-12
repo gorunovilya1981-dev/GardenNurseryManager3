@@ -12,19 +12,19 @@ from garden_nursery_manager.services.plant_import import import_plants
 
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
-for d in (DBDIR,PHOTOS,BACKUPS):d.mkdir(parents=True,exist_ok=True)
+for directory_path in (DBDIR,PHOTOS,BACKUPS):directory_path.mkdir(parents=True,exist_ok=True)
 DB=DBDIR/"nursery.sqlite3"
 
-def rub(x):return f"{float(x or 0):,.2f} ₽".replace(","," ")
+def rub(amount):return f"{float(amount or 0):,.2f} ₽".replace(","," ")
 
 def backup():
     try:
         if not DB.exists():return None
         c=sqlite3.connect(DB);c.execute("PRAGMA wal_checkpoint(FULL)");c.close()
         f=BACKUPS/f"backup_{datetime.now():%Y%m%d_%H%M%S}.sqlite3";shutil.copy2(DB,f)
-        old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda x:x.stat().st_mtime,reverse=True)
-        for x in old[30:]:
-            try:x.unlink()
+        old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda backup_path:backup_path.stat().st_mtime,reverse=True)
+        for backup_path in old[30:]:
+            try:backup_path.unlink()
             except:pass
         return f
     except Exception as e:
@@ -151,8 +151,8 @@ class Main(QMainWindow):
         qty=QSpinBox();qty.setRange(1,1000000);note=QLineEdit()
         cost=QDoubleSpinBox() if kind=="PURCHASE" else None
         price=QDoubleSpinBox() if kind=="SALE" else None
-        for x in (cost,price):
-            if x is not None:x.setMaximum(1e9);x.setDecimals(2)
+        for money_input in (cost,price):
+            if money_input is not None:money_input.setMaximum(1e9);money_input.setDecimals(2)
         if kind=="SALE":price.setSpecialValueText("Из карточки")
         self.ops[kind]={"combo":combo,"qty":qty,"cost":cost,"price":price,"note":note}
         form.addRow("Растение",combo);form.addRow("Количество",qty)
@@ -249,27 +249,27 @@ class Main(QMainWindow):
         s=self.db.summary()
         for widget,val in zip(self.metrics,[s["count"] or 0,s["sold_today"] or 0,rub(s["revenue_today"]),rub(s["profit_month"])]):widget.setText(str(val))
         top=sorted(plants,key=lambda p:(p["qty"] or 0)*(p["price"] or 0),reverse=True)
-        self.rows(self.pop,top[:8],lambda p:[p["name"],p["pot"],p["qty"],rub(p["price"])])
-        self.rows(self.st,plants,lambda p:[p["name"],p["category"],p["pot"],p["qty"],rub(p["cost"]),rub((p["qty"] or 0)*(p["cost"] or 0))])
+        self.rows(self.pop,top[:8],lambda plant_row:[plant_row["name"],plant_row["pot"],plant_row["qty"],rub(plant_row["price"])])
+        self.rows(self.st,plants,lambda plant_row:[plant_row["name"],plant_row["category"],plant_row["pot"],plant_row["qty"],rub(plant_row["cost"]),rub((plant_row["qty"] or 0)*(plant_row["cost"] or 0))])
         hist=self.db.history()
-        self.rows(self.latest,hist[:8],lambda m:[(m["created"] or "")[-8:],KINDS.get(m["kind"],m["kind"]),m["name"] or "—",rub(m["qty"]*(m["price"] if m["kind"]=="SALE" else m["cost"]))])
-        self.rows(self.hist,hist,lambda m:[m["created"],m["name"] or "—",KINDS.get(m["kind"],m["kind"]),m["qty"],rub(m["cost"]),rub(m["price"]),m["note"]])
+        self.rows(self.latest,hist[:8],lambda move_row:[(move_row["created"] or "")[-8:],KINDS.get(move_row["kind"],move_row["kind"]),move_row["name"] or "—",rub(move_row["qty"]*(move_row["price"] if move_row["kind"]=="SALE" else move_row["cost"]))])
+        self.rows(self.hist,hist,lambda move_row:[move_row["created"],move_row["name"] or "—",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],rub(move_row["cost"]),rub(move_row["price"]),move_row["note"]])
         self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка сегодня: {rub(s["revenue_today"])} • Прибыль сегодня: {rub(s["profit_today"])}\nВыручка за месяц: {rub(s["revenue_month"])} • Прибыль за месяц: {rub(s["profit_month"])}')
         order_stats=self.db.c.execute("SELECT COUNT(*) count,COALESCE(SUM(total_kop),0) total,COALESCE(SUM(line_discount_total_kop+order_discount_kop),0) discounts FROM orders").fetchone()
         self.order_report.setText(f'Заказы: {order_stats["count"]} • Сумма заказов: {rub(order_stats["total"]/100)} • Скидки: {rub(order_stats["discounts"]/100)}')
         order_rows=self.db.c.execute("SELECT o.id,o.number,o.created_at,o.status,o.total_kop,COALESCE(c.full_name,json_extract(o.customer_snapshot_json,'$.full_name'),'—') customer FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC LIMIT 10").fetchall()
-        self.rows(self.orders_report,order_rows,lambda o:[o["number"],o["created_at"],o["customer"],{"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(o["status"],o["status"]),rub(o["total_kop"]/100)])
+        self.rows(self.orders_report,order_rows,lambda order_row:[order_row["number"],order_row["created_at"],order_row["customer"],{"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(order_row["status"],order_row["status"]),rub(order_row["total_kop"]/100)])
     def export(self):
         p,_=QFileDialog.getSaveFileName(self,"CSV","nursery.csv","CSV (*.csv)")
         if p:
             try:
                 with open(p,"w",newline="",encoding="utf-8-sig") as f:
                     w=csv.writer(f,delimiter=";");w.writerow(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"])
-                    for m in self.db.history():w.writerow([m["created"],m["name"] or "",KINDS.get(m["kind"],m["kind"]),m["qty"],m["cost"],m["price"],m["note"]])
+                    for move_row in self.db.history():w.writerow([move_row["created"],move_row["name"] or "",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],move_row["cost"],move_row["price"],move_row["note"]])
                 QMessageBox.information(self,"Экспорт","Файл сохранён: "+p)
             except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def closeEvent(self,e):
         backup();self.db.c.execute("PRAGMA wal_checkpoint(FULL)");self.db.c.close();e.accept()
 
 if __name__=="__main__":
-    q=QApplication(sys.argv);q.setStyle("Fusion");q.setStyleSheet(STYLE);m=Main();m.show();sys.exit(q.exec())
+    application=QApplication(sys.argv);application.setStyle("Fusion");application.setStyleSheet(STYLE);main_window=Main();main_window.show();sys.exit(application.exec())
