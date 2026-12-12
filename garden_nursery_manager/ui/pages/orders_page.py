@@ -37,7 +37,8 @@ class AddItemDialog(QDialog):
         if not self.name.text().strip(): QMessageBox.warning(self,"Проверка","Введите наименование позиции."); return
         super().accept()
     def data(self):
-        pid=self.plant.currentData(); return {"plant_id":pid,"name":self.name.text().strip(),"sku":self.sku.text().strip(),
+        pid = self.plant.currentData()
+        return {"plant_id":pid,"name":self.name.text().strip(),"sku":self.sku.text().strip(),
             "pot":self.pot.text().strip(),"qty":self.qty.value(),"unit_price_kop":to_kopecks(self.price.value()),
             "unit_cost_kop":to_kopecks(self.cost.value()),"discount_type":self.dtype.currentData(),
             "discount_value":self.dvalue.value()}
