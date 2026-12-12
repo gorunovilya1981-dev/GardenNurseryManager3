@@ -12,10 +12,14 @@ class CustomersPage(QWidget):
         self.archived=QCheckBox("Показывать архив"); self.archived.stateChanged.connect(self.refresh); bar.addWidget(self.archived)
         for label,slot in [("＋ Добавить",self.add),("Редактировать",self.edit),("Адрес",self.address),("В архив",self.archive),("Экспорт CSV",self.export)]:
             b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
-        root.addLayout(bar); self.model=RecordsModel([("full_name","Покупатель"),("phone","Телефон"),("email","Email"),("client_type","Тип"),("personal_discount_pct","Скидка, %"),("is_archived","Архив")]); self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QTableView.SelectRows); self.table.setSelectionMode(QTableView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); root.addWidget(self.table,1); self.refresh()
+        root.addLayout(bar); self.model=RecordsModel([("full_name","Покупатель"),("phone","Телефон"),("email","Email"),("client_type_label","Тип"),("personal_discount_pct","Скидка, %"),("archive_label","Архив")]); self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QTableView.SelectRows); self.table.setSelectionMode(QTableView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); root.addWidget(self.table,1); self.refresh()
     def selected(self):
         idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
-    def refresh(self,*_): self.model.set_rows(self.service.search(self.search.text().strip(),self.archived.isChecked()))
+    def refresh(self,*_):
+        rows=self.service.search(self.search.text().strip(),self.archived.isChecked())
+        labels={"individual":"Физлицо","company":"Юрлицо"}
+        self.model.set_rows([dict(row)|{"client_type_label":labels.get(row["client_type"],row["client_type"]),
+            "archive_label":"Да" if row["is_archived"] else "Нет"} for row in rows])
     def add(self):
         dlg=CustomerForm(self)
         if dlg.exec():
