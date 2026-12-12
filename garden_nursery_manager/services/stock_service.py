@@ -1,11 +1,13 @@
 """Складские операции, резервы и движения заказа."""
 import sqlite3
+from contextlib import contextmanager
+from itertools import count
 
 class StockService:
     """Атомарно управляет остатками и резервами."""
     def __init__(self, conn: sqlite3.Connection): self.conn = conn
     def reserve(self, order_id: int, allow_negative: bool = False) -> None:
-        with self.conn:
+        with self._transaction():
             items = self.conn.execute("SELECT plant_id, SUM(qty) qty FROM order_items WHERE order_id=? AND plant_id IS NOT NULL GROUP BY plant_id", (order_id,)).fetchall()
             for item in items:
                 plant = self.conn.execute("SELECT qty,qty_reserved FROM plants WHERE id=?", (item["plant_id"],)).fetchone()
