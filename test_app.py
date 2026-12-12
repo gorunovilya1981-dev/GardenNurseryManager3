@@ -5,7 +5,6 @@ sys.path.insert(0, "/workspace")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
 app = QApplication(sys.argv)
 
 import main
@@ -41,9 +40,9 @@ def run_move(k, qty, cost_value=0.0, price_value=0.0):
 
 # monkeypatch messageboxes to auto-close
 from PySide6.QtWidgets import QMessageBox
-QMessageBox.information = staticmethod(lambda *_args, **_kwargs: QMessageBox.Ok)
-QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Ok)
-QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+QMessageBox.information = staticmethod(lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok)
+QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok)
+QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
 
 run_move("PURCHASE",10, cost_value=400.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==10 and p["cost"]==400.0, dict(p)
@@ -101,7 +100,6 @@ s = m.db.summary()
 print("summary:", s)
 
 # --- 8. Export CSV ---
-import tempfile as tf
 out = os.path.join(tmp,"exp.csv")
 class FakeFD:
     @staticmethod
