@@ -1,0 +1,245 @@
+import os,sys,sqlite3,shutil,csv
+from pathlib import Path
+from datetime import datetime
+from PySide6.QtWidgets import *
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QStandardItemModel, QStandardItem
+
+DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
+DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
+for d in (DBDIR,PHOTOS,BACKUPS):d.mkdir(parents=True,exist_ok=True)
+DB=DBDIR/"nursery.sqlite3"
+
+def rub(x):return f"{float(x or 0):,.2f} ₽".replace(","," ")
+
+def backup():
+    try:
+        if not DB.exists():return None
+        c=sqlite3.connect(DB);c.execute("PRAGMA wal_checkpoint(FULL)");c.close()
+        f=BACKUPS/f"backup_{datetime.now():%Y%m%d_%H%M%S}.sqlite3";shutil.copy2(DB,f)
+        old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda x:x.stat().st_mtime,reverse=True)
+        for x in old[30:]:
+            try:x.unlink()
+            except:pass
+        return f
+    except Exception as e:
+        print("Backup:",e);return None
+
+class DBStore:
+    def __init__(self):
+        self.c=sqlite3.connect(DB);self.c.row_factory=sqlite3.Row
+        self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.executescript("""CREATE TABLE IF NOT EXISTS plants(id INTEGER PRIMARY KEY,sku TEXT UNIQUE,name TEXT NOT NULL,latin TEXT,variety TEXT,category TEXT,height TEXT,age TEXT,pot TEXT,qty INTEGER DEFAULT 0,cost REAL DEFAULT 0,price REAL DEFAULT 0,photo TEXT,notes TEXT);
+        CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY,plant_id INTEGER,kind TEXT,qty INTEGER,cost REAL,price REAL,note TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);""");self.c.commit()
+    def plants(self,q=""):
+        s="%"+q+"%"
+        return self.c.execute("SELECT * FROM plants WHERE name LIKE ? OR sku LIKE ? OR latin LIKE ? OR category LIKE ? ORDER BY name",(s,s,s,s)).fetchall()
+    def get(self,i):return self.c.execute("SELECT * FROM plants WHERE id=?",(i,)).fetchone()
+    def save(self,d,i=None):
+        try:
+            if i:self.c.execute("UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,qty=?,cost=?,price=?,photo=?,notes=? WHERE id=?",(*d,i))
+            else:self.c.execute("INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",d)
+            self.c.commit()
+        except sqlite3.IntegrityError:
+            self.c.rollback();raise ValueError("Артикул уже используется другой карточкой")
+    def move(self,i,k,n,c,p,note):
+        pl=self.get(i)
+        if pl is None:raise ValueError("Растение не найдено в базе")
+        if k!="PURCHASE" and n>pl["qty"]:raise ValueError("Недостаточно растений в остатке")
+        self.c.execute("UPDATE plants SET qty=qty+? WHERE id=?", (n if k=="PURCHASE" else -n,i))
+        self.c.execute("INSERT INTO moves(plant_id,kind,qty,cost,price,note) VALUES(?,?,?,?,?,?)",(i,k,n,c,p,note))
+        if k=="PURCHASE":self.c.execute("UPDATE plants SET cost=? WHERE id=?",(c,i))
+        self.c.commit()
+    def summary(self):
+        a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants").fetchone()
+        b=self.c.execute("SELECT SUM(qty) sold,SUM(qty*price) revenue,SUM(qty*(price-cost)) profit FROM moves WHERE kind='SALE' AND date(created)=date('now','localtime')").fetchone()
+        m=self.c.execute("SELECT SUM(qty*price) revenue,SUM(qty*(price-cost)) profit FROM moves WHERE kind='SALE' AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')").fetchone()
+        return dict(a)|dict(b)|dict(m)
+    def history(self):
+        # LEFT JOIN: история операций сохраняется даже после удаления карточки растения
+        return self.c.execute("SELECT moves.*,plants.name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id ORDER BY moves.id DESC LIMIT 300").fetchall()
+
+STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
+
+KINDS={"PURCHASE":"Поступление","SALE":"Продажа","WRITE_OFF":"Списание"}
+
+class PlantForm(QDialog):
+    keys=("sku","name","latin","variety","category","height","age","pot")
+    labels=("Артикул","Название *","Латинское имя","Сорт","Категория","Высота","Возраст","Размер горшка")
+    def __init__(self,parent,plant=None):
+        super().__init__(parent);self.setWindowTitle("Карточка растения");self.resize(480,540);self.photo=plant["photo"] if plant else ""
+        lay=QVBoxLayout(self);form=QFormLayout();lay.addLayout(form);self.ed={}
+        for k,l in zip(self.keys,self.labels):
+            e=QLineEdit((plant[k] or "") if plant else "");self.ed[k]=e;form.addRow(l,e)
+        self.num={}
+        self.qty=QSpinBox();self.qty.setMaximum(1000000);self.qty.setValue(plant["qty"] if plant else 0);self.num["qty"]=self.qty;form.addRow("Количество, шт.",self.qty)
+        self.cost=QDoubleSpinBox();self.cost.setMaximum(1e9);self.cost.setDecimals(2);self.cost.setValue(plant["cost"] if plant else 0);self.num["cost"]=self.cost;form.addRow("Закупка, ₽",self.cost)
+        self.price=QDoubleSpinBox();self.price.setMaximum(1e9);self.price.setDecimals(2);self.price.setValue(plant["price"] if plant else 0);self.num["price"]=self.price;form.addRow("Розница, ₽",self.price)
+        self.notes=QTextEdit();self.notes.setFixedHeight(70);self.notes.setPlainText((plant["notes"] or "") if plant else "");form.addRow("Заметки",self.notes)
+        row=QHBoxLayout();self.photoLabel=QLabel(Path(self.photo).name if self.photo else "Фото не выбрано");row.addWidget(self.photoLabel);b=QPushButton("Фото…");b.clicked.connect(self.pick);row.addWidget(b);lay.addLayout(row)
+        buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);lay.addWidget(buttons)
+    def pick(self):
+        f,_=QFileDialog.getOpenFileName(self,"Выберите фото","","Images (*.jpg *.png *.jpeg *.webp)")
+        if f:
+            try:
+                dst=PHOTOS/(datetime.now().strftime("%Y%m%d_%H%M%S_")+Path(f).name);shutil.copy2(f,dst);self.photo=str(dst);self.photoLabel.setText(dst.name)
+            except Exception as e:QMessageBox.warning(self,"Ошибка","Не удалось скопировать фото: "+str(e))
+    def data(self):return tuple(self.ed[k].text().strip() for k in self.keys)+(self.num["qty"].value(),self.num["cost"].value(),self.num["price"].value(),self.photo,self.notes.toPlainText())
+    def accept(self):
+        # название обязательно (в БД поле NOT NULL)
+        if not self.ed["name"].text().strip():
+            QMessageBox.warning(self,"Проверка","Укажите название растения");self.ed["name"].setFocus();return
+        super().accept()
+
+class Main(QMainWindow):
+    def __init__(self):
+        super().__init__();self.db=DBStore();self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
+        central=QWidget();h=QHBoxLayout(central);h.setContentsMargins(0,0,0,0);h.setSpacing(0)
+        side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
+        brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
+        self.stack=QStackedWidget();self.pages={};self.navButtons=[];self.ops={}
+        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Отчёты","Резервные копии"]
+        for t in titles:
+            b=QPushButton("   "+t);b.setObjectName("nav");b.setCheckable(True);b.clicked.connect(lambda _,name=t:self.navigate(name));sl.addWidget(b);self.navButtons.append(b)
+        sl.addStretch();sl.addWidget(QLabel("Ваш помощник в питомнике",alignment=Qt.AlignCenter))
+        h.addWidget(side);h.addWidget(self.stack,1);self.setCentralWidget(central)
+        self.pages["Главная"]=self.dashboard()
+        self.pages["Каталог растений"]=self.catalog()
+        for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
+        self.pages["Склад"]=self.stock();self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups()
+        for p in self.pages.values():self.stack.addWidget(p)
+        self.navigate("Главная");self.refresh()
+    def page(self):
+        w=QWidget();w.setObjectName("page");l=QVBoxLayout(w);l.setContentsMargins(20,18,20,18);l.setSpacing(12);return w,l
+    def header(self,l,title,sub=""):
+        x=QLabel(title);x.setObjectName("title");l.addWidget(x)
+        if sub:y=QLabel(sub);y.setStyleSheet("color:#68776a");l.addWidget(y)
+    def card(self):
+        f=QFrame();f.setObjectName("card");v=QVBoxLayout(f);v.setContentsMargins(14,12,14,12);return f,v
+    def navigate(self,t):
+        self.stack.setCurrentWidget(self.pages[t])
+        for b in self.navButtons:b.setProperty("active",b.text().strip()==t);b.style().polish(b)
+    def dashboard(self):
+        w,l=self.page();self.header(l,"Главная","Обзор питомника • локальные данные • RUB")
+        grid=QGridLayout();l.addLayout(grid);self.metrics=[]
+        for i,(label,icon) in enumerate([("Всего позиций","🌱"),("Продано сегодня","🛒"),("Выручка сегодня","💰"),("Прибыль за месяц","📈")]):
+            f,v=self.card();v.addWidget(QLabel(icon+"  "+label));num=QLabel("—");num.setObjectName("metric");v.addWidget(num);v.addWidget(QLabel("Автоматическое обновление"));grid.addWidget(f,0,i);self.metrics.append(num)
+        split=QHBoxLayout();l.addLayout(split,1)
+        f,v=self.card();v.addWidget(QLabel("Каталог (топ)"));self.pop=QTableWidget(0,4);self.pop.setHorizontalHeaderLabels(["Название","Горшок","Остаток","Цена"]);self.pop.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.pop.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.pop);split.addWidget(f,3)
+        f,v=self.card();v.addWidget(QLabel("Последние операции"));self.latest=QTableWidget(0,4);self.latest.setHorizontalHeaderLabels(["Дата","Операция","Растение","Сумма"]);self.latest.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.latest.verticalHeader().setDefaultSectionSize(30);v.addWidget(self.latest);split.addWidget(f,2)
+        return w
+    def catalog(self):
+        w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
+        row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
+        self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cat.setSelectionBehavior(QTableWidget.SelectRows);self.cat.setEditTriggers(QTableWidget.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
+        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Удалить");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
+    def operation(self,kind,title):
+        w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Розничная продажа","WRITE_OFF":"Списание растений"}[kind])
+        f,v=self.card();form=QFormLayout();v.addLayout(form);combo=QComboBox();combo.setEditable(True);combo.setMinimumWidth(320)
+        model=QStandardItemModel(combo);combo.setModel(model)  # модель со stable-id в UserRole: поиск по названию не сбивает выбор
+        qty=QSpinBox();qty.setRange(1,1000000);note=QLineEdit()
+        cost=QDoubleSpinBox() if kind=="PURCHASE" else None
+        price=QDoubleSpinBox() if kind=="SALE" else None
+        for x in (cost,price):
+            if x is not None:x.setMaximum(1e9);x.setDecimals(2)
+        if kind=="SALE":price.setSpecialValueText("Из карточки")
+        self.ops[kind]={"combo":combo,"qty":qty,"cost":cost,"price":price,"note":note}
+        form.addRow("Растение",combo);form.addRow("Количество",qty)
+        if kind=="PURCHASE":form.addRow("Закупка за шт., ₽",cost)
+        if kind=="SALE":form.addRow("Продажа за шт., ₽",price)
+        form.addRow("Комментарий",note);btn=QPushButton("Провести операцию");form.addRow(btn);l.addWidget(f);l.addStretch()
+        btn.clicked.connect(lambda:self.do_move_page(kind));return w
+    def stock(self):
+        w,l=self.page();self.header(l,"Склад","Остатки и стоимость")
+        self.st=QTableWidget(0,6);self.st.setHorizontalHeaderLabels(["Растение","Категория","Контейнер","Шт.","Закупка","Стоимость остатков"]);self.st.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.st.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.st,1);return w
+    def reports(self):
+        w,l=self.page();self.header(l,"Отчёты","История операций и показатели")
+        self.report=QLabel();self.report.setObjectName("title");self.report.setWordWrap(True);l.addWidget(self.report);b=QPushButton("Экспорт CSV");b.clicked.connect(self.export);l.addWidget(b,alignment=Qt.AlignLeft)
+        self.hist=QTableWidget(0,7);self.hist.setHorizontalHeaderLabels(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"]);self.hist.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.hist.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.hist,1);return w
+    def backups(self):
+        w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
+        f,v=self.card();v.addWidget(QLabel("База: "+str(DB)));v.addWidget(QLabel("Резервные копии: "+str(BACKUPS)));b=QPushButton("Создать копию сейчас");b.clicked.connect(self.make_backup);v.addWidget(b);l.addWidget(f);l.addStretch();return w
+    def make_backup(self):
+        f=backup()
+        if f:QMessageBox.information(self,"Резервные копии","Копия сохранена:\n"+str(f))
+        else:QMessageBox.warning(self,"Резервные копии","Не удалось создать копию (см. консоль)")
+    def rows(self,table,data,fn):
+        table.setRowCount(len(data))
+        for r,x in enumerate(data):
+            vals=fn(x)
+            for c,val in enumerate(vals):
+                it=QTableWidgetItem(str(val) if val is not None else "")
+                if isinstance(val,(int,float))and c>0:it.setTextAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                table.setItem(r,c,it)
+            if table.item(r,0):table.item(r,0).setData(Qt.UserRole,x["id"])
+    def refresh_catalog(self):
+        if hasattr(self,"cat"):self.rows(self.cat,self.db.plants(self.search.text()),lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["qty"],rub(p["cost"]),rub(p["price"])])
+    def selected(self):
+        r=self.cat.currentRow()
+        return self.cat.item(r,0).data(Qt.UserRole) if r>=0 and self.cat.item(r,0) else None
+    def add(self):
+        d=PlantForm(self)
+        if d.exec():
+            try:self.db.save(d.data());self.refresh()
+            except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
+    def edit(self):
+        i=self.selected()
+        if i:
+            d=PlantForm(self,self.db.get(i))
+            if d.exec():
+                try:self.db.save(d.data(),i);self.refresh()
+                except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
+    def delete(self):
+        i=self.selected()
+        if i and QMessageBox.question(self,"Удалить","Удалить растение и историю?")==QMessageBox.Yes:
+            self.db.c.execute("DELETE FROM plants WHERE id=?",(i,));self.db.c.commit();self.refresh()
+    def do_move_page(self,k):
+        o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
+    def do_move(self,k,combo,qty,cost,price,note):
+        try:
+            pid=combo.currentData()
+            if pid is None:
+                # пользователь ввёл текст вручную — попробуем найти точное название
+                text=combo.currentText().strip()
+                found=[p for p in self.db.plants() if p["name"]==text]
+                if len(found)==1:pid=found[0]["id"]
+            if pid is None:raise ValueError("Выберите растение из списка")
+            p=self.db.get(pid)
+            c=cost.value() if (k=="PURCHASE" and cost is not None) else p["cost"]
+            pr=price.value() if (k=="SALE" and price is not None and price.value()>0) else p["price"]
+            self.db.move(pid,k,qty.value(),c,pr,note.text())
+            QMessageBox.information(self,"Готово","Операция сохранена");qty.setValue(1);note.clear();self.refresh()
+        except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
+    def refresh(self):
+        self.refresh_catalog();plants=self.db.plants()
+        for kind in ("PURCHASE","SALE","WRITE_OFF"):
+            combo=self.ops[kind]["combo"];model=combo.model();sel=combo.currentData();txt=combo.currentText();model.clear()
+            for p in plants:
+                it=QStandardItem(f'{p["name"]} • {p["qty"]} шт.');it.setData(p["id"],Qt.UserRole);model.appendRow(it)
+            for i in range(model.rowCount()):
+                if model.item(i).data(Qt.UserRole)==sel:combo.setCurrentIndex(i);break
+            else:
+                combo.setCurrentIndex(-1);combo.setEditText(txt)
+        s=self.db.summary()
+        for widget,val in zip(self.metrics,[s["count"] or 0,s["sold"] or 0,rub(s["revenue"]),rub(s["profit"])]):widget.setText(str(val))
+        top=sorted(plants,key=lambda p:(p["qty"] or 0)*(p["price"] or 0),reverse=True)
+        self.rows(self.pop,top[:8],lambda p:[p["name"],p["pot"],p["qty"],rub(p["price"])])
+        self.rows(self.st,plants,lambda p:[p["name"],p["category"],p["pot"],p["qty"],rub(p["cost"]),rub((p["qty"] or 0)*(p["cost"] or 0))])
+        hist=self.db.history()
+        self.rows(self.latest,hist[:8],lambda m:[(m["created"] or "")[-8:],KINDS.get(m["kind"],m["kind"]),m["name"] or "—",rub(m["qty"]*(m["price"] if m["kind"]=="SALE" else m["cost"]))])
+        self.rows(self.hist,hist,lambda m:[m["created"],m["name"] or "—",KINDS.get(m["kind"],m["kind"]),m["qty"],rub(m["cost"]),rub(m["price"]),m["note"]])
+        self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка за месяц: {rub(s["revenue"])} • Прибыль за месяц: {rub(s["profit"])}')
+    def export(self):
+        p,_=QFileDialog.getSaveFileName(self,"CSV","nursery.csv","CSV (*.csv)")
+        if p:
+            try:
+                with open(p,"w",newline="",encoding="utf-8-sig") as f:
+                    w=csv.writer(f,delimiter=";");w.writerow(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"])
+                    for m in self.db.history():w.writerow([m["created"],m["name"] or "",KINDS.get(m["kind"],m["kind"]),m["qty"],m["cost"],m["price"],m["note"]])
+                QMessageBox.information(self,"Экспорт","Файл сохранён: "+p)
+            except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
+    def closeEvent(self,e):
+        backup();self.db.c.execute("PRAGMA wal_checkpoint(FULL)");self.db.c.close();e.accept()
+
+if __name__=="__main__":
+    q=QApplication(sys.argv);q.setStyle("Fusion");q.setStyleSheet(STYLE);m=Main();m.show();sys.exit(q.exec())
