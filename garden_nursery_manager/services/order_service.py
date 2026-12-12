@@ -3,10 +3,8 @@ import json
 from contextlib import contextmanager
 from itertools import count
 import sqlite3
-from datetime import datetime
 from .number_service import next_order_number
 from .discount_service import calculate_order
-from .money_service import from_kopecks
 from .stock_service import StockService
 
 TRANSITIONS = {"draft":{"confirmed","cancelled"},"confirmed":{"assembled","cancelled"},"assembled":{"shipped","cancelled"},"shipped":{"delivered","cancelled"},"delivered":{"completed","cancelled"},"completed":set(),"cancelled":set()}
