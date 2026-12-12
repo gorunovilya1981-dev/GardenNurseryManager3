@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLine
     QSpinBox,QTextEdit,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
 from ...services.order_service import OrderService,TRANSITIONS
 from ...services.money_service import rub, to_kopecks
+from ...printing.order_print import OrderPrintService
 from ..widgets.table_model import RecordsModel
 
 STATUS={"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}
@@ -128,7 +129,7 @@ class OrdersPage(QWidget):
         self.filter=QComboBox(); self.filter.addItem("Все статусы",None)
         for key,label in STATUS.items():self.filter.addItem(label,key)
         self.filter.currentIndexChanged.connect(self.refresh); bar.addWidget(self.filter)
-        for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition),("Предпросмотр",self.preview_order),("Печать",self.print_order),("Сохранить PDF",self.export_pdf)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar)
         self.model=RecordsModel([("number","Номер"),("created_at","Создан"),("customer_name","Покупатель"),("status_label","Статус"),("payment_status","Оплата"),("total_label","Итого")])
         self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); root.addWidget(self.table,1); self.refresh()
@@ -150,6 +151,26 @@ class OrdersPage(QWidget):
         row=self.selected()
         if not row:return
         dlg=OrderEditor(self.conn,self.service,row["id"],self); dlg.exec(); self.refresh()
+    def preview_order(self):
+        row=self.selected()
+        if not row:return
+        try:OrderPrintService(self.conn).preview(row["id"],self)
+        except Exception as exc:QMessageBox.warning(self,"Печать заказа",str(exc))
+
+    def print_order(self):
+        row=self.selected()
+        if not row:return
+        try:OrderPrintService(self.conn).print_dialog(row["id"],self)
+        except Exception as exc:QMessageBox.warning(self,"Печать заказа",str(exc))
+
+    def export_pdf(self):
+        row=self.selected()
+        if not row:return
+        try:
+            path=OrderPrintService(self.conn).choose_and_save_pdf(row["id"],self)
+            if path:QMessageBox.information(self,"PDF",f"Заказ сохранён: {path}")
+        except Exception as exc:QMessageBox.warning(self,"Экспорт PDF",str(exc))
+
     def transition(self):
         row=self.selected()
         if not row:return
@@ -173,4 +194,8 @@ class OrdersPage(QWidget):
                 if not ok:return
             try:self.service.transition(row["id"],target,allow_negative=allow,reason=reason)
             except Exception as exc:QMessageBox.warning(self,"Ошибка перехода",str(exc)); return
+        try:
+            saved=OrderPrintService(self.conn).autosave(row["id"])
+            if saved:QMessageBox.information(self,"Автосохранение PDF",f"PDF сохранён: {saved}")
+        except Exception as exc:QMessageBox.warning(self,"Автосохранение PDF",str(exc))
         self.refresh()
