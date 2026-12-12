@@ -61,3 +61,50 @@ class OrderService:
         return row
     def _log(self, order_id: int, action: str, details: str) -> None:
         self.conn.execute("INSERT INTO order_changes(order_id,action,details_json) VALUES(?,?,?)",(order_id,action,json.dumps({"description":details},ensure_ascii=False)))
+
+    def list_orders(self, query: str = "", status: str | None = None):
+        """Возвращает заказы с данными покупателя для таблицы."""
+        sql = """SELECT o.*, COALESCE(c.full_name, json_extract(o.customer_snapshot_json,'$.full_name'),'—') AS customer_name
+                 FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE (o.number LIKE ? OR COALESCE(c.full_name,'') LIKE ?)"""
+        args = [f"%{query}%", f"%{query}%"]
+        if status:
+            sql += " AND o.status=?"; args.append(status)
+        return self.conn.execute(sql + " ORDER BY o.id DESC", args).fetchall()
+
+    def get_order(self, order_id: int):
+        """Возвращает заголовок заказа."""
+        return self._get(order_id)
+
+    def get_items(self, order_id: int):
+        """Возвращает строки заказа."""
+        return self.conn.execute("SELECT * FROM order_items WHERE order_id=? ORDER BY sort_order,id", (order_id,)).fetchall()
+
+    def update_header(self, order_id: int, customer_id: int | None, customer_snapshot: dict,
+                      address: str = "", comment: str = "", internal_note: str = "",
+                      manager: str = "", delivery_cost_kop: int = 0,
+                      discount_type: str | None = None, discount_value: float = 0):
+        """Обновляет редактируемую часть документа и пересчитывает сумму."""
+        order = self._get(order_id)
+        if order["status"] not in EDITABLE:
+            raise ValueError("Этот заказ уже нельзя редактировать")
+        if delivery_cost_kop < 0:
+            raise ValueError("Стоимость доставки не может быть отрицательной")
+        with self.conn:
+            self.conn.execute("""UPDATE orders SET customer_id=?,customer_snapshot_json=?,address_text=?,
+                comment=?,internal_note=?,manager=?,order_discount_type=?,order_discount_value=?,
+                updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                (customer_id, json.dumps(customer_snapshot, ensure_ascii=False), address, comment,
+                 internal_note, manager, discount_type, discount_value, order_id))
+        self.recalculate(order_id, discount_type, discount_value, delivery_cost_kop)
+        self._log(order_id, "header_updated", "Обновлены данные заказа")
+        self.conn.commit()
+
+    def remove_item(self, order_id: int, item_id: int):
+        """Удаляет строку только из ещё редактируемого заказа."""
+        order = self._get(order_id)
+        if order["status"] not in EDITABLE:
+            raise ValueError("Состав заказа после отгрузки изменять нельзя")
+        with self.conn:
+            self.conn.execute("DELETE FROM order_items WHERE id=? AND order_id=?", (item_id, order_id))
+            self.recalculate(order_id)
+            self._log(order_id, "item_removed", f"Удалена позиция {item_id}")
