@@ -8,6 +8,7 @@ from garden_nursery_manager.db.migrations import migrate
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
+from garden_nursery_manager.services.plant_import import import_plants
 
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
@@ -140,7 +141,7 @@ class Main(QMainWindow):
         return w
     def catalog(self):
         w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
-        row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
+        row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
         self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cat.setSelectionBehavior(QTableWidget.SelectRows);self.cat.setEditTriggers(QTableWidget.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
         row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Удалить");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
     def operation(self,kind,title):
@@ -190,6 +191,18 @@ class Main(QMainWindow):
     def selected(self):
         r=self.cat.currentRow()
         return self.cat.item(r,0).data(Qt.UserRole) if r>=0 and self.cat.item(r,0) else None
+    def import_catalog(self):
+        path,_=QFileDialog.getOpenFileName(self,"Импорт растений","","CSV/TXT (*.csv *.txt)")
+        if not path:return
+        try:
+            result=import_plants(self.db.c,path)
+            self.refresh()
+            message=f"Добавлено: {result['added']}\\nПропущено (уже есть): {result['skipped']}"
+            if result["errors"]:
+                message+="\\n\\nСтроки с ошибками:\\n"+"\\n".join(result["errors"][:20])
+                if len(result["errors"])>20:message+=f"\\n… и ещё {len(result['errors'])-20}"
+            QMessageBox.information(self,"Импорт растений",message)
+        except Exception as e:QMessageBox.warning(self,"Ошибка импорта",str(e))
     def add(self):
         d=PlantForm(self)
         if d.exec():
