@@ -1,4 +1,5 @@
 """Страница заказов и редактор документа."""
+import sqlite3
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QComboBox,
     QPushButton,QTableView,QHeaderView,QMessageBox,QDialog,QDialogButtonBox,QDoubleSpinBox,
     QSpinBox,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
@@ -143,7 +144,8 @@ class OrdersPage(QWidget):
         dlg=OrderEditor(self.conn,self.service,oid,self)
         if dlg.exec()!=QDialog.DialogCode.Accepted:
             try:self.service.delete_draft(oid)
-            except Exception:pass
+            except (ValueError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, "Не удалось удалить черновик", str(exc))
         self.refresh()
     def edit_order(self):
         row=self.selected()
