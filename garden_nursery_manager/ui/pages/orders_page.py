@@ -19,7 +19,7 @@ class AddItemDialog(QDialog):
         self.plant.addItem("Свободная строка / услуга",None)
         for p in self.plants:self.plant.addItem(f'{p["name"]} • остаток {p["qty"]}',p["id"])
         self.name=QLineEdit(); self.sku=QLineEdit(); self.pot=QLineEdit()
-        self.qty=QDoubleSpinBox(); self.qty.setRange(0.01,100000); self.qty.setDecimals(2); self.qty.setValue(1)
+        self.qty=QSpinBox(); self.qty.setRange(1,100000); self.qty.setValue(1)
         self.price=QDoubleSpinBox(); self.price.setRange(0,100000000); self.price.setDecimals(2)
         self.cost=QDoubleSpinBox(); self.cost.setRange(0,100000000); self.cost.setDecimals(2)
         self.dtype=QComboBox(); self.dtype.addItem("Без скидки",None); self.dtype.addItem("Процент","percent"); self.dtype.addItem("Фиксированная сумма, ₽","fixed")
