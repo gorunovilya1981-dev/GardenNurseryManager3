@@ -141,7 +141,7 @@ class Main(QMainWindow):
         self.pages["Главная"]=self.dashboard()
         self.pages["Каталог растений"]=self.catalog()
         for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
-        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
+        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Покупатели"].orders_requested.connect(self.open_customer_orders);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
     @staticmethod
