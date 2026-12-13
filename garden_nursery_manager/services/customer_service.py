@@ -7,7 +7,7 @@ from .phone_service import normalize_phone
 
 def _safe_csv_cell(value):
     """Защищает текстовые ячейки CSV от выполнения формул в табличных редакторах."""
-    if isinstance(value, str) and value.lstrip(" \\t\\r\\n").startswith(("=", "+", "-", "@")):
+    if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
         return "'" + value
     return value
 
