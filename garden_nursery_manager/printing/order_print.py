@@ -118,7 +118,7 @@ class OrderPrintService:
 
     def print_dialog(self, order_id: int, parent=None, internal: bool=False):
         printer=QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
+        printer.setPageOrientation(QPageLayout.Orientation.Landscape); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
         dialog=QPrintDialog(printer,parent)
         if dialog.exec()==QPrintDialog.DialogCode.Accepted:
             self.document(order_id,internal).print_(printer)
@@ -127,7 +127,7 @@ class OrderPrintService:
         printer=QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(path)
-        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
+        printer.setPageOrientation(QPageLayout.Orientation.Landscape); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
         self.document(order_id,internal).print_(printer)
         return path
 
