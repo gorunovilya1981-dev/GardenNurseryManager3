@@ -35,7 +35,7 @@ def test_import_reports_missing_name_and_invalid_price(tmp_path):
 
 def test_import_updates_kopeck_price_column_when_available(tmp_path):
     path = tmp_path / "plants.csv"
-    path.write_text("name,price\\nКалина,123.45\\n", encoding="utf-8")
+    path.write_text("name,price\nКалина,123.45\n", encoding="utf-8")
     conn = _db()
     conn.execute("ALTER TABLE plants ADD COLUMN price_kop INTEGER NOT NULL DEFAULT 0")
     result = import_plants(conn, path)
