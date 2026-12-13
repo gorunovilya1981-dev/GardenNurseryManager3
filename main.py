@@ -18,6 +18,26 @@ DB=DBDIR/"nursery.sqlite3"
 
 def rub(amount):return f"{float(amount or 0):,.2f} ₽".replace(","," ")
 
+def money_to_kopecks(value):
+    try:
+        amount = Decimal(str(value or 0))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("Цена должна быть корректным числом") from None
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Цена не может быть отрицательной или бесконечной")
+    return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def initial_stock_quantity(value):
+    try:
+        quantity = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("Начальный остаток должен быть целым неотрицательным числом") from None
+    if not quantity.is_finite() or quantity < 0 or quantity != quantity.to_integral_value():
+        raise ValueError("Начальный остаток должен быть целым неотрицательным числом")
+    return int(quantity)
+
+
 def backup():
     try:
         if not DB.exists():return None
