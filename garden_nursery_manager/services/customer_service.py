@@ -4,6 +4,13 @@ import sqlite3
 from pathlib import Path
 from .phone_service import normalize_phone
 
+
+def _safe_csv_cell(value):
+    """Защищает текстовые ячейки CSV от выполнения формул в табличных редакторах."""
+    if isinstance(value, str) and value.lstrip(" \\t\\r\\n").startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
 class CustomerService:
     """CRUD покупателей с архивированием вместо физического удаления."""
     def __init__(self, conn: sqlite3.Connection): self.conn = conn
@@ -86,4 +93,4 @@ class CustomerService:
             writer = csv.writer(stream, delimiter=";")
             writer.writerow(["ФИО","Телефон","Email","Тип","ИНН","Скидка, %","Архив"])
             for row in self.search(include_archived=True):
-                writer.writerow([row["full_name"],row["phone"],row["email"],row["client_type"],row["inn"],row["personal_discount_pct"],row["is_archived"]])
+                writer.writerow([_safe_csv_cell(row["full_name"]),_safe_csv_cell(row["phone"]),_safe_csv_cell(row["email"]),_safe_csv_cell(row["client_type"]),_safe_csv_cell(row["inn"]),row["personal_discount_pct"],row["is_archived"]])
