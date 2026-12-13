@@ -80,7 +80,7 @@ class OrderEditor(QDialog):
         add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(editable)
         self.refresh_items()
     def populate_customer_addresses(self, _index, initial_address=None):
-        current = initial_address if initial_address is not None else self.address.currentText()
+        current = initial_address if initial_address is not None else ""
         customer_id = self.customer.currentData()
         self.address.clear()
         if customer_id is not None:
