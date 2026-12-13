@@ -79,6 +79,8 @@ print("OK oversell blocked")
 
 run_move("WRITE_OFF",2)
 assert m.db.get(plants[0]["id"])["qty"]==15
+run_move("WRITE_OFF",15)
+assert m.db.get(plants[0]["id"])["qty"]==0
 print("OK write-off")
 
 # --- 3. Combo survives filtering by typed text (the old bug) ---
