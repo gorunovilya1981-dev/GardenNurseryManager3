@@ -1,6 +1,7 @@
 import os,sys,sqlite3,shutil,csv
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel, QStandardItem
@@ -44,24 +45,72 @@ class DBStore:
     def get(self,i):return self.c.execute("SELECT * FROM plants WHERE id=?",(i,)).fetchone()
     def save(self,d: tuple[str | int | float, ...],i=None):
         try:
-            if i:
-                current=self.get(i)
-                if current is not None and int(d[8]) < int(current["qty_reserved"] or 0):
-                    raise ValueError("Нельзя установить остаток ниже уже зарезервированного количества")
-                self.c.execute("UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,qty=?,cost=?,price=?,photo=?,notes=? WHERE id=?",(*d,i))
-            else:self.c.execute("INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",d)
-            self.c.commit()
+            with self.c:
+                if i:
+                    current=self.get(i)
+                    if current is None:
+                        raise ValueError("Растение не найдено")
+                    if int(d[8]) != int(current["qty"] or 0):
+                        raise ValueError("Изменение остатка выполняется через раздел складских операций")
+                    self.c.execute(
+                        "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,photo=?,notes=? WHERE id=?",
+                        (d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[10],d[11],d[12],i),
+                    )
+                else:
+                    initial_qty = int(d[8])
+                    self.c.execute(
+                        "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?)",
+                        (*d[:8],d[9],d[10],d[11],d[12]),
+                    )
+                    plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
+                    if initial_qty:
+                        self.move(
+                            plant_id, "OPENING_BALANCE", initial_qty,
+                            d[9], d[10], "Начальный остаток при создании карточки",
+                        )
         except sqlite3.IntegrityError:
-            self.c.rollback();raise ValueError("Артикул уже используется другой карточкой")
+            raise ValueError("Артикул уже используется другой карточкой")
     def move(self,i,k,n,c,p,note):
-        pl=self.get(i)
-        if pl is None:raise ValueError("Растение не найдено в базе")
-        available=int(pl["qty"] or 0)-int(pl["qty_reserved"] or 0)
-        if k!="PURCHASE" and n>available:raise ValueError(f"Недостаточно доступного остатка: доступно {available}, требуется {n}")
-        self.c.execute("UPDATE plants SET qty=qty+? WHERE id=?", (n if k=="PURCHASE" else -n,i))
-        self.c.execute("INSERT INTO moves(plant_id,kind,qty,cost,price,note) VALUES(?,?,?,?,?,?)",(i,k,n,c,p,note))
-        if k=="PURCHASE":self.c.execute("UPDATE plants SET cost=? WHERE id=?",(c,i))
-        self.c.commit()
+        if k not in ("PURCHASE","SALE","WRITE_OFF","OPENING_BALANCE"):
+            raise ValueError("Неизвестный тип складской операции")
+        try:
+            quantity = Decimal(str(n))
+            cost_value = Decimal(str(c))
+            price_value = Decimal(str(p))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValueError("Количество и цены должны быть корректными числами") from None
+        if not quantity.is_finite() or quantity <= 0 or quantity != quantity.to_integral_value():
+            raise ValueError("Количество должно быть целым положительным числом")
+        if not cost_value.is_finite() or cost_value < 0 or not price_value.is_finite() or price_value < 0:
+            raise ValueError("Цены не могут быть отрицательными или бесконечными")
+        qty = int(quantity)
+        with self.c:
+            pl=self.get(i)
+            if pl is None:raise ValueError("Растение не найдено в базе")
+            current_qty = int(pl["qty"] or 0)
+            available=current_qty-int(pl["qty_reserved"] or 0)
+            if k in ("SALE","WRITE_OFF") and qty>available:
+                raise ValueError(f"Недостаточно доступного остатка: доступно {available}, требуется {qty}")
+            if k=="OPENING_BALANCE":
+                previous = self.c.execute("SELECT COUNT(*) FROM moves WHERE plant_id=?",(i,)).fetchone()[0]
+                if current_qty or previous:
+                    raise ValueError("Начальный остаток можно провести только один раз при создании карточки")
+            if k=="PURCHASE":
+                new_qty = current_qty + qty
+                old_cost = Decimal(str(pl["cost"] or 0))
+                average_cost = (
+                    (Decimal(current_qty) * old_cost + Decimal(qty) * cost_value)
+                    / Decimal(new_qty)
+                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                self.c.execute("UPDATE plants SET qty=?,cost=? WHERE id=?",(new_qty,float(average_cost),i))
+            elif k=="OPENING_BALANCE":
+                self.c.execute("UPDATE plants SET qty=?,cost=? WHERE id=?",(qty,float(cost_value),i))
+            else:
+                self.c.execute("UPDATE plants SET qty=qty-? WHERE id=?",(qty,i))
+            self.c.execute(
+                "INSERT INTO moves(plant_id,kind,qty,cost,price,note,created_at_utc) VALUES(?,?,?,?,?,?,?)",
+                (i,k,qty,float(cost_value),float(price_value),note,datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
     def summary(self):
         a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants").fetchone()
         b=self.c.execute("SELECT SUM(qty) sold_today,SUM(qty*price) revenue_today,SUM(qty*(price-cost)) profit_today FROM moves WHERE kind='SALE' AND date(created)=date('now','localtime')").fetchone()
@@ -73,7 +122,7 @@ class DBStore:
 
 STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
 
-KINDS={"PURCHASE":"Поступление","SALE":"Продажа","WRITE_OFF":"Списание"}
+KINDS={"PURCHASE":"Поступление","SALE":"Продажа","WRITE_OFF":"Списание","OPENING_BALANCE":"Начальный остаток"}
 
 class PlantForm(QDialog):
     keys=("sku","name","latin","variety","category","height","age","pot")
@@ -84,8 +133,8 @@ class PlantForm(QDialog):
         for k,l in zip(self.keys,self.labels):
             e=QLineEdit((plant[k] or "") if plant else "");self.ed[k]=e;form.addRow(l,e)
         self.num={}
-        self.qty=QSpinBox();self.qty.setMaximum(1000000);self.qty.setValue(plant["qty"] if plant else 0);self.num["qty"]=self.qty;form.addRow("Количество, шт.",self.qty)
-        self.cost=QDoubleSpinBox();self.cost.setMaximum(1e9);self.cost.setDecimals(2);self.cost.setValue(plant["cost"] if plant else 0);self.num["cost"]=self.cost;form.addRow("Закупка, ₽",self.cost)
+        self.qty=QSpinBox();self.qty.setMaximum(1000000);self.qty.setValue(plant["qty"] if plant else 0);self.qty.setEnabled(plant is None);self.num["qty"]=self.qty;form.addRow("Начальный остаток, шт." if plant is None else "Остаток, шт. (изменяется через склад)",self.qty)
+        self.cost=QDoubleSpinBox();self.cost.setMaximum(1e9);self.cost.setDecimals(2);self.cost.setValue(plant["cost"] if plant else 0);self.cost.setEnabled(plant is None);self.num["cost"]=self.cost;form.addRow("Начальная себестоимость, ₽" if plant is None else "Средняя себестоимость, ₽",self.cost)
         self.price=QDoubleSpinBox();self.price.setMaximum(1e9);self.price.setDecimals(2);self.price.setValue(plant["price"] if plant else 0);self.num["price"]=self.price;form.addRow("Розница, ₽",self.price)
         self.notes=QTextEdit();self.notes.setFixedHeight(70);self.notes.setPlainText((plant["notes"] or "") if plant else "");form.addRow("Заметки",self.notes)
         row=QHBoxLayout();self.photoLabel=QLabel(Path(self.photo).name if self.photo else "Фото не выбрано");row.addWidget(self.photoLabel);b=QPushButton("Фото…");b.clicked.connect(self.pick);row.addWidget(b);lay.addLayout(row)
