@@ -101,12 +101,12 @@ class OrderPrintService:
         </body></html>"""
         doc=QTextDocument()
         doc.setHtml(html_doc)
-        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4).size(QPageSize.Unit.Point).transposed())
+        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4).size(QPageSize.Unit.Point))
         return doc
 
     def preview(self, order_id: int, parent=None, internal: bool=False):
         printer=QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageOrientation(QPageLayout.Orientation.Landscape); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
         dialog=QPrintPreviewDialog(printer,parent)
         doc=self.document(order_id,internal)
         dialog.paintRequested.connect(doc.print_)
@@ -114,7 +114,7 @@ class OrderPrintService:
 
     def print_dialog(self, order_id: int, parent=None, internal: bool=False):
         printer=QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageOrientation(QPageLayout.Orientation.Landscape); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
         dialog=QPrintDialog(printer,parent)
         if dialog.exec()==QPrintDialog.DialogCode.Accepted:
             self.document(order_id,internal).print_(printer)
@@ -123,7 +123,7 @@ class OrderPrintService:
         printer=QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(path)
-        printer.setPageOrientation(QPageLayout.Orientation.Landscape); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
         self.document(order_id,internal).print_(printer)
         return path
 
