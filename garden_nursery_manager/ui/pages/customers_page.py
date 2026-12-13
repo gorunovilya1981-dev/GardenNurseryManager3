@@ -1,9 +1,12 @@
 """Страница покупателей с поиском, архивированием и адресами."""
-from PySide6.QtCore import Signal\nfrom PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QCheckBox,QHeaderView,QAbstractItemView
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QCheckBox,QHeaderView,QAbstractItemView
 from ...services.customer_service import CustomerService
 from ..widgets.customer_form import CustomerForm
 from ..widgets.table_model import RecordsModel
 class CustomersPage(QWidget):
+    orders_requested = Signal(int)
+
     def __init__(self,conn,parent=None):
         super().__init__(parent); self.service=CustomerService(conn); self.conn=conn
         root=QVBoxLayout(self); title=QLabelProxy("Покупатели"); root.addWidget(title)
@@ -42,6 +45,10 @@ class CustomersPage(QWidget):
                 self.service.replace_addresses(row["id"], addresses)
                 self.refresh()
             except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
+    def open_orders(self):
+        row = self.selected()
+        if row:
+            self.orders_requested.emit(int(row["id"]))
     def archive(self):
         row=self.selected()
         if row and QMessageBox.question(self,"Архив","Переместить покупателя в архив?")==QMessageBox.StandardButton.Yes:self.service.archive(row["id"]); self.refresh()
