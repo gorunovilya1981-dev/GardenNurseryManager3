@@ -154,6 +154,9 @@ class Main(QMainWindow):
     @staticmethod
     def card():
         f=QFrame();f.setObjectName("card");v=QVBoxLayout(f);v.setContentsMargins(14,12,14,12);return f,v
+    def open_customer_orders(self, customer_id):
+        self.pages["Заказы"].show_customer_orders(customer_id)
+        self.navigate("Заказы")
     def navigate(self,t):
         self.stack.setCurrentWidget(self.pages[t])
         for b in self.navButtons:b.setProperty("active",b.text().strip()==t);b.style().polish(b)
