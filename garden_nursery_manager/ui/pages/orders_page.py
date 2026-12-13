@@ -128,13 +128,13 @@ class OrderEditor(QDialog):
 
 class OrdersPage(QWidget):
     def __init__(self,conn,parent=None):
-        super().__init__(parent); self.conn=conn; self.service=OrderService(conn); root=QVBoxLayout(self)
+        super().__init__(parent); self.conn=conn; self.service=OrderService(conn); self.customer_filter_id=None; self.customer_filter_name=""; root=QVBoxLayout(self)
         title=QLabel("Заказы"); title.setStyleSheet("font-size:20pt;font-weight:bold;color:#234b2b"); root.addWidget(title)
         bar=QHBoxLayout(); self.search=QLineEdit(); self.search.setPlaceholderText("Поиск по номеру или покупателю…"); self.search.textChanged.connect(self.refresh); bar.addWidget(self.search,1)
         self.filter=QComboBox(); self.filter.addItem("Все статусы",None)
         for key,label in STATUS.items():self.filter.addItem(label,key)
         self.filter.currentIndexChanged.connect(self.refresh); bar.addWidget(self.filter)
-        for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition),("Предпросмотр",self.preview_order),("Печать",self.print_order),("Сохранить PDF",self.export_pdf)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition),("Предпросмотр",self.preview_order),("Печать",self.print_order),("Сохранить PDF",self.export_pdf),("Все заказы",self.clear_customer_filter)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar)
         self.model=RecordsModel([("number","Номер"),("created_at","Создан"),("customer_name","Покупатель"),("status_label","Статус"),("payment_status","Оплата"),("total_label","Итого")])
         self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
