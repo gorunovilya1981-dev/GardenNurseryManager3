@@ -1,5 +1,5 @@
 """Страница покупателей с поиском, архивированием и адресами."""
-from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QInputDialog,QCheckBox,QHeaderView,QAbstractItemView
+from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QCheckBox,QHeaderView,QAbstractItemView
 from ...services.customer_service import CustomerService
 from ..widgets.customer_form import CustomerForm
 from ..widgets.table_model import RecordsModel
