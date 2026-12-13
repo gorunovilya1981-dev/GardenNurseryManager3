@@ -1,5 +1,5 @@
 """Страница покупателей с поиском, архивированием и адресами."""
-from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QCheckBox,QHeaderView,QAbstractItemView
+from PySide6.QtCore import Signal\nfrom PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QTableView,QMessageBox,QFileDialog,QCheckBox,QHeaderView,QAbstractItemView
 from ...services.customer_service import CustomerService
 from ..widgets.customer_form import CustomerForm
 from ..widgets.table_model import RecordsModel
@@ -9,7 +9,7 @@ class CustomersPage(QWidget):
         root=QVBoxLayout(self); title=QLabelProxy("Покупатели"); root.addWidget(title)
         bar=QHBoxLayout(); self.search=QLineEdit(); self.search.setPlaceholderText("Поиск по ФИО, телефону, email или адресу…"); self.search.textChanged.connect(self.refresh); bar.addWidget(self.search,1)
         self.archived=QCheckBox("Показывать архив"); self.archived.stateChanged.connect(self.refresh); bar.addWidget(self.archived)
-        for label,slot in [("＋ Добавить",self.add),("Редактировать",self.edit),("В архив",self.archive),("Экспорт CSV",self.export)]:
+        for label,slot in [("＋ Добавить",self.add),("Редактировать",self.edit),("Заказы покупателя",self.open_orders),("В архив",self.archive),("Экспорт CSV",self.export)]:
             b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar); self.model=RecordsModel([("full_name","Покупатель"),("phone","Телефон"),("primary_address","Основной адрес"),("email","Email"),("client_type_label","Тип"),("personal_discount_pct","Скидка, %"),("archive_label","Архив")]); self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
     def selected(self):
