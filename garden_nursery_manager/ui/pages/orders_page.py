@@ -140,8 +140,25 @@ class OrdersPage(QWidget):
         self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
     def selected(self):
         idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
+    def show_customer_orders(self, customer_id):
+        customer = self.conn.execute("SELECT full_name FROM customers WHERE id=?", (customer_id,)).fetchone()
+        self.customer_filter_id = int(customer_id)
+        self.customer_filter_name = customer["full_name"] if customer else ""
+        self.search.clear()
+        self.refresh()
+
+    def clear_customer_filter(self):
+        self.customer_filter_id = None
+        self.customer_filter_name = ""
+        self.refresh()
+
     def refresh(self,*_):
         rows=self.service.list_orders(self.search.text().strip(),self.filter.currentData())
+        if self.customer_filter_id is not None:
+            rows = [row for row in rows if row["customer_id"] == self.customer_filter_id]
+            self.search.setPlaceholderText(f"Заказы покупателя: {self.customer_filter_name}")
+        else:
+            self.search.setPlaceholderText("Поиск по номеру или покупателю…")
         self.model.set_rows([dict(x)|{"status_label":STATUS.get(x["status"],x["status"]),"payment_status":PAY.get(x["payment_status"],x["payment_status"]),"total_label":rub((x["total_kop"] or 0)/100)} for x in rows])
     def create_order(self):
         customer=self.conn.execute("SELECT * FROM customers WHERE is_archived=0 ORDER BY id DESC LIMIT 1").fetchone()
