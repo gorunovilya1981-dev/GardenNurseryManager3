@@ -2,6 +2,8 @@
 from __future__ import annotations
 import csv
 import sqlite3
+import math
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 _NAME_HEADERS = {"name", "название", "наименование", "растение"}
@@ -24,8 +26,8 @@ def _price(value: str, line: int) -> float:
         result = float(cleaned)
     except ValueError as exc:
         raise ValueError(f"строка {line}: некорректная цена «{value}»") from exc
-    if result < 0:
-        raise ValueError(f"строка {line}: цена не может быть отрицательной")
+    if not math.isfinite(result) or result < 0:
+        raise ValueError(f"строка {line}: цена должна быть конечным неотрицательным числом")
     return result
 
 def import_plants(conn: sqlite3.Connection, file_path: str | Path) -> dict:
@@ -55,7 +57,8 @@ def import_plants(conn: sqlite3.Connection, file_path: str | Path) -> dict:
             name_col, price_col = 0, 1 if len(rows[0]) > 1 else None
     added = skipped = 0
     errors = []
-    conn.execute("BEGIN")
+    conn.execute("SAVEPOINT plant_import")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(plants)")}
     try:
         for line_no, row in enumerate(rows, start=2 if has_header else 1):
             if not row or not any(cell.strip() for cell in row):
@@ -74,10 +77,22 @@ def import_plants(conn: sqlite3.Connection, file_path: str | Path) -> dict:
             if exists:
                 skipped += 1
                 continue
-            conn.execute("INSERT INTO plants(name, price) VALUES (?, ?)", (name, price))
+            if "price_kop" in columns:
+                price_kop = int(
+                    (Decimal(str(price)) * 100).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
+                    )
+                )
+                conn.execute(
+                    "INSERT INTO plants(name, price, price_kop) VALUES (?, ?, ?)",
+                    (name, price_kop / 100, price_kop),
+                )
+            else:
+                conn.execute("INSERT INTO plants(name, price) VALUES (?, ?)", (name, price))
             added += 1
-        conn.commit()
+        conn.execute("RELEASE plant_import")
     except Exception:
-        conn.rollback()
+        conn.execute("ROLLBACK TO plant_import")
+        conn.execute("RELEASE plant_import")
         raise
     return {"added": added, "skipped": skipped, "errors": errors}
