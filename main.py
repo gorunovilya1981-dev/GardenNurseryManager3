@@ -54,13 +54,13 @@ class DBStore:
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
                         "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,price_kop=?,photo=?,notes=? WHERE id=?",
-                        (d[0].strip() or None,d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[10],money_to_kopecks(d[10]),d[11],d[12],i),
+                        (d[0].strip() or None,d[1],d[2],d[3],d[4],d[5],d[6],d[7],money_to_kopecks(d[10])/100,money_to_kopecks(d[10]),d[11],d[12],i),
                     )
                 else:
                     initial_qty = initial_stock_quantity(d[8])
                     self.c.execute(
                         "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?)",
-                        (d[0].strip() or None,*d[1:8],d[9],d[10],d[11],d[12]),
+                        (d[0].strip() or None,*d[1:8],money_to_kopecks(d[9])/100,money_to_kopecks(d[10])/100,d[11],d[12]),
                     )
                     plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
                     initial_cost_kop = money_to_kopecks(d[9])
@@ -89,6 +89,8 @@ class DBStore:
         qty = int(quantity)
         cost_kop = int((cost_value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         price_kop = int((price_value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        cost_value = Decimal(cost_kop) / 100
+        price_value = Decimal(price_kop) / 100
         with self.c:
             pl=self.get(i)
             if pl is None:raise ValueError("Растение не найдено в базе")
