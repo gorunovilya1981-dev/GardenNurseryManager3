@@ -59,7 +59,7 @@ class DBStore:
                 else:
                     initial_qty = int(d[8])
                     self.c.execute(
-                        "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?)",
+                        "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?)",
                         (*d[:8],d[9],d[10],d[11],d[12]),
                     )
                     plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
