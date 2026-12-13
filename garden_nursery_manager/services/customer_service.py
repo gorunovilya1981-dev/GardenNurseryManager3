@@ -37,6 +37,38 @@ class CustomerService:
             if primary: self.conn.execute("UPDATE customer_addresses SET is_primary=0 WHERE customer_id=?", (customer_id,))
             cur = self.conn.execute("INSERT INTO customer_addresses(customer_id,address,is_primary) VALUES(?,?,?)", (customer_id,address.strip(),int(primary)))
         return int(cur.lastrowid)
+    def replace_addresses(self, customer_id: int, addresses: list[dict]) -> None:
+        """Сохраняет набор адресов, принадлежащих выбранному покупателю."""
+        cleaned = []
+        seen = set()
+        for item in addresses:
+            address = str(item.get("address", "")).strip()
+            if not address or address.casefold() in seen:
+                continue
+            seen.add(address.casefold())
+            cleaned.append((address, bool(item.get("is_primary"))))
+        if cleaned and not any(is_primary for _, is_primary in cleaned):
+            cleaned[0] = (cleaned[0][0], True)
+        primary_seen = False
+        normalized = []
+        for address, is_primary in cleaned:
+            is_primary = is_primary and not primary_seen
+            primary_seen = primary_seen or is_primary
+            normalized.append((address, int(is_primary)))
+        with self.conn:
+            exists = self.conn.execute(
+                "SELECT 1 FROM customers WHERE id=?", (customer_id,)
+            ).fetchone()
+            if not exists:
+                raise ValueError("Покупатель не найден")
+            self.conn.execute(
+                "DELETE FROM customer_addresses WHERE customer_id=?", (customer_id,)
+            )
+            self.conn.executemany(
+                "INSERT INTO customer_addresses(customer_id,address,is_primary) VALUES(?,?,?)",
+                [(customer_id, address, is_primary) for address, is_primary in normalized],
+            )
+
     def archive(self, customer_id: int) -> None:
         self.conn.execute("UPDATE customers SET is_archived=1,updated_at=CURRENT_TIMESTAMP WHERE id=?", (customer_id,)); self.conn.commit()
     def search(self, query: str = "", include_archived: bool = False, client_type: str | None = None) -> list[sqlite3.Row]:
