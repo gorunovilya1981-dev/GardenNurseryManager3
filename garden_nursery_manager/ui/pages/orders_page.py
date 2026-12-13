@@ -87,7 +87,12 @@ class OrderEditor(QDialog):
             rows = self.conn.execute("SELECT address FROM customer_addresses WHERE customer_id=? ORDER BY is_primary DESC,id", (customer_id,)).fetchall()
             for row in rows:
                 self.address.addItem(row["address"])
-        self.address.setCurrentText(current)
+        if current:
+            self.address.setCurrentText(current)
+        elif self.address.count():
+            self.address.setCurrentIndex(0)
+        else:
+            self.address.setEditText("")
 
     def apply_customer_discount(self, _index):
         customer_id = self.customer.currentData()
