@@ -1,19 +1,24 @@
-"""Безопасные и повторяемые миграции SQLite."""
+"""Последовательные и повторяемые миграции SQLite."""
 from __future__ import annotations
+
 import logging
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+
 from .schema import SCHEMA_VERSION, NEW_TABLES, INDEXES
 
 log = logging.getLogger(__name__)
 
+
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
 
 def _add_column(conn: sqlite3.Connection, table: str, name: str, declaration: str) -> None:
     if name not in _columns(conn, table):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+
 
 def _backup(conn: sqlite3.Connection, db_path: Path) -> Path:
     """Создаёт согласованную SQLite-копию до изменения схемы."""
@@ -27,27 +32,58 @@ def _backup(conn: sqlite3.Connection, db_path: Path) -> Path:
         dest.close()
     return target
 
+
+def _migrate_0_to_1(conn: sqlite3.Connection) -> None:
+    """Добавляет базовые таблицы заказов и покупателей к старой БД."""
+    _add_column(conn, "plants", "qty_reserved", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "moves", "order_id", "INTEGER NULL REFERENCES orders(id)")
+    _add_column(conn, "moves", "order_item_id", "INTEGER NULL REFERENCES order_items(id)")
+    for statement in NEW_TABLES:
+        conn.execute(statement)
+    for statement in INDEXES:
+        # Индексы новых полей версии 2 создаются только после добавления этих полей.
+        if "is_archived" not in statement and "created_at_utc" not in statement:
+            conn.execute(statement)
+
+
+def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
+    """Добавляет архивирование растений и UTC-время новых движений."""
+    _add_column(conn, "plants", "is_archived", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "moves", "created_at_utc", "TEXT")
+    for statement in INDEXES:
+        if "is_archived" in statement or "created_at_utc" in statement:
+            conn.execute(statement)
+
+
 def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
-    """Обновляет старую БД без удаления существующих растений и движений."""
+    """Обновляет схему последовательно, сохраняя исходные данные."""
     path = Path(db_path)
     version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-    if version >= SCHEMA_VERSION:
+    if version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Версия базы данных {version} новее поддерживаемой {SCHEMA_VERSION}"
+        )
+    if version == SCHEMA_VERSION:
         return None
+
     backup_path = _backup(conn, path)
+    migrations = {
+        0: _migrate_0_to_1,
+        1: _migrate_1_to_2,
+    }
     try:
         conn.execute("BEGIN IMMEDIATE")
-        _add_column(conn, "plants", "qty_reserved", "INTEGER NOT NULL DEFAULT 0")
-        _add_column(conn, "moves", "order_id", "INTEGER NULL REFERENCES orders(id)")
-        _add_column(conn, "moves", "order_item_id", "INTEGER NULL REFERENCES order_items(id)")
-        for statement in NEW_TABLES:
-            conn.execute(statement)
-        for statement in INDEXES:
-            conn.execute(statement)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        while version < SCHEMA_VERSION:
+            migration = migrations.get(version)
+            if migration is None:
+                raise RuntimeError(f"Не найдена миграция из версии {version}")
+            migration(conn)
+            version += 1
+            conn.execute(f"PRAGMA user_version = {version}")
         conn.commit()
-        log.info("Миграция БД выполнена: %s -> %s", version, SCHEMA_VERSION)
+        log.info("Миграция БД выполнена до версии %s", version)
         return backup_path
     except Exception:
         conn.rollback()
-        log.exception("Ошибка миграции БД; восстановление не требуется, исходная схема сохранена")
+        log.exception("Ошибка миграции БД; изменения транзакции отменены")
         raise
