@@ -70,3 +70,24 @@ def test_backup_validation_detects_manifest_checksum_mismatch(tmp_path):
 
     with pytest.raises(ValueError, match="целостности|контрольная сумма"):
         validate_backup(backup_path)
+
+
+
+def test_restoring_legacy_database_only_backup_preserves_current_photos(tmp_path):
+    database = tmp_path / "nursery.sqlite3"
+    backups = tmp_path / "backups"
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "keep.jpg").write_bytes(b"keep")
+    _database(database, "current")
+
+    legacy_backup = backups / "backup_legacy.sqlite3"
+    backups.mkdir()
+    _database(legacy_backup, "legacy")
+
+    restore_backup(legacy_backup, database, backups, photos)
+
+    conn = sqlite3.connect(database)
+    assert conn.execute("SELECT value FROM sample").fetchone()[0] == "legacy"
+    conn.close()
+    assert (photos / "keep.jpg").read_bytes() == b"keep"
