@@ -18,6 +18,18 @@ def _digest(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def _photos_digest(directory: Path) -> str | None:
+    if not directory.is_dir():
+        return None
+    hasher = hashlib.sha256()
+    for item in sorted(path for path in directory.rglob("*") if path.is_file()):
+        relative = item.relative_to(directory).as_posix().encode("utf-8")
+        hasher.update(relative)
+        hasher.update(b"\\0")
+        hasher.update(bytes.fromhex(_digest(item)))
+    return hasher.hexdigest()
+
+
 def _integrity_check(path: Path) -> None:
     if not path.is_file():
         raise ValueError("Файл резервной копии не найден")
@@ -64,6 +76,8 @@ def validate_backup(database_backup: str | Path) -> dict:
         raise ValueError("В резервной копии отсутствует каталог фотографий")
     if photo_count and sum(1 for item in photo_dir.rglob("*") if item.is_file()) != photo_count:
         raise ValueError("Количество фотографий не совпадает с manifest")
+    if photo_count and manifest.get("photos_sha256") != _photos_digest(photo_dir):
+        raise ValueError("Контрольная сумма фотографий не совпадает с manifest")
     return manifest
 
 
@@ -130,6 +144,7 @@ def create_backup(
             "database_sha256": _digest(target),
             "schema_version": schema_version,
             "photo_count": photo_count,
+            "photos_sha256": _photos_digest(target_photos) if photo_count else None,
             "photo_directory": target_photos.name if photo_count else None,
         }
         temporary_manifest = target_manifest.with_suffix(".tmp")
