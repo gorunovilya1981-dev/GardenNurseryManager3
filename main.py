@@ -231,7 +231,7 @@ class Main(QMainWindow):
         w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
         row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
         self.cat=QTableWidget(0,7);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Горшок","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setColumnWidth(1,300);self.cat.horizontalHeader().setMinimumSectionSize(70);self.cat.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.cat.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
-        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Удалить");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
+        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Архивировать");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
     def operation(self,kind,title):
         w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Розничная продажа","WRITE_OFF":"Списание растений"}[kind])
         f,v=self.card();form=QFormLayout();v.addLayout(form);combo=QComboBox();combo.setEditable(True);combo.setMinimumWidth(320)
@@ -306,7 +306,7 @@ class Main(QMainWindow):
                 except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def delete(self):
         i=self.selected()
-        if i and QMessageBox.question(self,"Удалить","Удалить карточку растения? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.StandardButton.Yes:
+        if i and QMessageBox.question(self,"Архивировать","Убрать карточку из активного каталога? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.StandardButton.Yes:
             self.db.archive(i);self.refresh()
     def do_move_page(self,k):
         o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
