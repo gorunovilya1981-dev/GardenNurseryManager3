@@ -54,13 +54,13 @@ class DBStore:
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
                         "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,photo=?,notes=? WHERE id=?",
-                        (d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[10],d[11],d[12],i),
+                        (d[0].strip() or None,d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[10],d[11],d[12],i),
                     )
                 else:
                     initial_qty = int(d[8])
                     self.c.execute(
                         "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?)",
-                        (*d[:8],d[9],d[10],d[11],d[12]),
+                        (d[0].strip() or None,*d[1:8],d[9],d[10],d[11],d[12]),
                     )
                     plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
                     if initial_qty:
@@ -113,8 +113,14 @@ class DBStore:
             )
     def summary(self):
         a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants WHERE is_archived=0").fetchone()
-        b=self.c.execute("SELECT SUM(qty) sold_today,SUM(qty*price) revenue_today,SUM(qty*(price-cost)) profit_today FROM moves WHERE kind='SALE' AND date(created)=date('now','localtime')").fetchone()
-        m=self.c.execute("SELECT SUM(qty*price) revenue_month,SUM(qty*(price-cost)) profit_month FROM moves WHERE kind='SALE' AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')").fetchone()
+        b=self.c.execute("""SELECT SUM(qty) sold_today,SUM(qty*price) revenue_today,
+            SUM(qty*(price-cost)) profit_today FROM moves WHERE kind='SALE' AND
+            ((created_at_utc IS NOT NULL AND date(created_at_utc)=date('now'))
+             OR (created_at_utc IS NULL AND date(created)=date('now','localtime')))""").fetchone()
+        m=self.c.execute("""SELECT SUM(qty*price) revenue_month,SUM(qty*(price-cost)) profit_month
+            FROM moves WHERE kind='SALE' AND
+            ((created_at_utc IS NOT NULL AND strftime('%Y-%m',created_at_utc)=strftime('%Y-%m','now'))
+             OR (created_at_utc IS NULL AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')))""").fetchone()
         return dict(a)|dict(b)|dict(m)
     def archive(self,i):
         with self.c:
