@@ -19,8 +19,8 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
             cost REAL, price REAL, note TEXT,
             created TEXT DEFAULT CURRENT_TIMESTAMP
         );
-        INSERT INTO plants(id, name, qty) VALUES(9, 'Туя', 15);
-        INSERT INTO moves(id, plant_id, kind, qty) VALUES(4, 9, 'SALE', 2);
+        INSERT INTO plants(id, name, qty, cost, price) VALUES(9, 'Туя', 15, 12.34, 56.78);
+        INSERT INTO moves(id, plant_id, kind, qty, cost, price) VALUES(4, 9, 'SALE', 2, 3.45, 4.56);
         """
     )
     conn.commit()
@@ -34,13 +34,15 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
     assert tuple(
         conn.execute("SELECT id, kind FROM moves").fetchone()
     ) == (4, "SALE")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     assert "is_archived" in {
         row[1] for row in conn.execute("PRAGMA table_info(plants)")
     }
     assert "created_at_utc" in {
         row[1] for row in conn.execute("PRAGMA table_info(moves)")
     }
+    assert conn.execute("SELECT cost_kop, price_kop FROM plants WHERE id=9").fetchone() == (1234, 5678)
+    assert conn.execute("SELECT cost_kop, price_kop FROM moves WHERE id=4").fetchone() == (345, 456)
     assert migrate(conn, path) is None
     conn.close()
 
