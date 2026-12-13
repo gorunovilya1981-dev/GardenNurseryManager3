@@ -153,6 +153,11 @@ class DBStore:
         return dict(a)|dict(b)|dict(m)
     def archive(self,i):
         with self.c:
+            plant = self.get(i)
+            if plant is None:
+                raise ValueError("Растение не найдено")
+            if int(plant["qty"] or 0) != 0 or int(plant["qty_reserved"] or 0) != 0:
+                raise ValueError("Нельзя архивировать растение с остатком или активным резервом")
             self.c.execute("UPDATE plants SET is_archived=1 WHERE id=?",(i,))
     def history(self):
         # LEFT JOIN: история операций сохраняется после архивирования карточки
@@ -336,7 +341,11 @@ class Main(QMainWindow):
     def delete(self):
         i=self.selected()
         if i and QMessageBox.question(self,"Архивировать","Убрать карточку из активного каталога? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.StandardButton.Yes:
-            self.db.archive(i);self.refresh()
+            try:
+                self.db.archive(i)
+                self.refresh()
+            except ValueError as exc:
+                QMessageBox.warning(self,"Архивация невозможна",str(exc))
     def do_move_page(self,k):
         o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
     def do_move(self,k,combo,qty,cost,price,note):
