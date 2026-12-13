@@ -1,5 +1,6 @@
 """Складские операции, резервы и движения заказа."""
 import sqlite3
+from datetime import datetime, timezone
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from itertools import count
@@ -98,12 +99,12 @@ class StockService:
                     (quantity, quantity, item["plant_id"]),
                 )
                 self.conn.execute(
-                    """INSERT INTO moves(plant_id,kind,qty,cost,price,note,order_id,order_item_id)
-                       VALUES(?,'SALE',?,?,?,?,?,?)""",
+                    """INSERT INTO moves(plant_id,kind,qty,cost,price,note,order_id,order_item_id,created_at_utc)
+                       VALUES(?,'SALE',?,?,?,?,?,?,?)""",
                     (
                         item["plant_id"], quantity, item["unit_cost_kop"] / 100,
                         item["unit_price_kop"] / 100, f"Заказ {order_id}",
-                        order_id, item["id"],
+                        order_id, item["id"], datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     ),
                 )
 
@@ -122,10 +123,10 @@ class StockService:
                     (quantity, move["plant_id"]),
                 )
                 self.conn.execute(
-                    """INSERT INTO moves(plant_id,kind,qty,cost,price,note,order_id,order_item_id)
-                       VALUES(?,'RETURN',?,?,?,?,?,?)""",
+                    """INSERT INTO moves(plant_id,kind,qty,cost,price,note,order_id,order_item_id,created_at_utc)
+                       VALUES(?,'RETURN',?,?,?,?,?,?,?)""",
                     (
                         move["plant_id"], quantity, move["cost"], move["price"],
-                        f"Возврат заказа {order_id}", order_id, move["order_item_id"],
+                        f"Возврат заказа {order_id}", order_id, move["order_item_id"], datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     ),
                 )
