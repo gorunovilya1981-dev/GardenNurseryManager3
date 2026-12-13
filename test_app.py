@@ -22,6 +22,7 @@ print("OK add plant")
 original_db_path = main.DB
 main.DB = main.Path(tmp) / "opening_balance.sqlite3"
 opening_db = main.DBStore()
+main.migrate(opening_db.c, main.DB)
 opening_db.save(("OPEN-01","Начальная туя","","","","","","",4,25.0,60.0,"",""))
 opening_plant = opening_db.plants()[0]
 opening_move = opening_db.history()[0]
