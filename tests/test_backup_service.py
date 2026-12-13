@@ -68,7 +68,7 @@ def test_backup_validation_detects_manifest_checksum_mismatch(tmp_path):
     with backup_path.open("ab") as stream:
         stream.write(b"tamper")
 
-    with pytest.raises(ValueError, match="целостности|контрольная сумма"):
+    with pytest.raises(ValueError, match="(?i)целостности|контрольная сумма"):
         validate_backup(backup_path)
 
 
