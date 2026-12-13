@@ -18,6 +18,19 @@ plants = m.db.plants()
 assert len(plants)==1, "plant not saved"
 print("OK add plant")
 
+# Initial stock is recorded as a separate movement in an isolated test database.
+original_db_path = main.DB
+main.DB = main.Path(tmp) / "opening_balance.sqlite3"
+opening_db = main.DBStore()
+opening_db.save(("OPEN-01","Начальная туя","","","","","","",4,25.0,60.0,"",""))
+opening_plant = opening_db.plants()[0]
+opening_move = opening_db.history()[0]
+assert opening_plant["qty"] == 4
+assert opening_move["kind"] == "OPENING_BALANCE" and opening_move["qty"] == 4
+opening_db.c.close()
+main.DB = original_db_path
+print("OK opening balance movement")
+
 # duplicate SKU must raise friendly error
 try:
     m.db.save(("ROSA-01","Дуб","Quercus","","Деревья","","","",0,0,0,"",""))
@@ -54,7 +67,7 @@ run_move("SALE",3, price_value=1000.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==17, dict(p)
 h = m.db.history(); sale=[x for x in h if x["kind"]=="SALE"][0]
 assert sale["price"]==1000.0 and sale["cost"]==450.0, dict(sale)
-print("OK sale: qty=7, revenue/profit recorded")
+print("OK sale: qty=17, revenue/profit recorded")
 
 # oversell must be blocked
 before = m.db.get(plants[0]["id"])["qty"]
