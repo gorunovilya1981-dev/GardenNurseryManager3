@@ -46,12 +46,14 @@ QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Y
 
 run_move("PURCHASE",10, cost_value=400.0)
 p = m.db.get(plants[0]["id"]); assert p["qty"]==10 and p["cost"]==400.0, dict(p)
-print("OK purchase: qty=10, cost updated")
+run_move("PURCHASE",10, cost_value=500.0)
+p = m.db.get(plants[0]["id"]); assert p["qty"]==20 and p["cost"]==450.0, dict(p)
+print("OK purchases: weighted average cost = 450.00")
 
 run_move("SALE",3, price_value=1000.0)
-p = m.db.get(plants[0]["id"]); assert p["qty"]==7, dict(p)
+p = m.db.get(plants[0]["id"]); assert p["qty"]==17, dict(p)
 h = m.db.history(); sale=[x for x in h if x["kind"]=="SALE"][0]
-assert sale["price"]==1000.0 and sale["cost"]==400.0, dict(sale)
+assert sale["price"]==1000.0 and sale["cost"]==450.0, dict(sale)
 print("OK sale: qty=7, revenue/profit recorded")
 
 # oversell must be blocked
@@ -62,7 +64,7 @@ assert before==after, f"oversell allowed! {before}->{after}"
 print("OK oversell blocked")
 
 run_move("WRITE_OFF",2)
-assert m.db.get(plants[0]["id"])["qty"]==5
+assert m.db.get(plants[0]["id"])["qty"]==15
 print("OK write-off")
 
 # --- 3. Combo survives filtering by typed text (the old bug) ---
@@ -86,14 +88,15 @@ m.search.setText("")
 m.cat.selectRow(0); assert m.selected()==plants[0]["id"]
 print("OK search & selection")
 
-# --- 6. Delete plant keeps history (LEFT JOIN) ---
+# --- 6. Archive plant keeps history and hides the card from active catalog ---
 n_moves_before = len(m.db.history())
 m.delete()
 hist_after = m.db.history()
 assert len(hist_after)==n_moves_before, f"history lost on delete: {n_moves_before}->{len(hist_after)}"
-assert hist_after[0]["name"] is None
+assert hist_after[0]["name"] == "Роза чайная"
+assert len(m.db.plants()) == 0
 m.rows(m.hist, hist_after, lambda mm:[mm["created"], mm["name"] or "—", mm["kind"], mm["qty"], "", "", ""])
-print("OK history preserved after plant deletion")
+print("OK history preserved after plant archival")
 
 # --- 7. Summary math sanity ---
 s = m.db.summary()
