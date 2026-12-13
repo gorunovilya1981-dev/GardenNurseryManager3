@@ -48,3 +48,49 @@ def test_customer_addresses_are_saved_as_customer_owned_records():
     service.replace_addresses(1, [])
     assert conn.execute("SELECT COUNT(*) FROM customer_addresses").fetchone()[0] == 0
     conn.close()
+
+
+
+def test_customer_csv_export_neutralizes_spreadsheet_formulas(tmp_path):
+    import csv
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE customers (
+            id INTEGER PRIMARY KEY,
+            full_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            phone_norm TEXT,
+            email TEXT,
+            client_type TEXT NOT NULL DEFAULT 'individual',
+            inn TEXT,
+            comment TEXT,
+            personal_discount_pct REAL NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE customer_addresses (
+            id INTEGER PRIMARY KEY,
+            customer_id INTEGER NOT NULL REFERENCES customers(id),
+            address TEXT NOT NULL,
+            is_primary INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    service = CustomerService(conn)
+    service.save({
+        "full_name": "=HYPERLINK('https://bad.example')",
+        "phone": "+123456789",
+        "email": "@SUM(1,1)",
+    })
+    path = tmp_path / "customers.csv"
+    service.export_csv(path)
+
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        row = list(csv.reader(stream, delimiter=";"))[1]
+    assert row[0].startswith("'=")
+    assert row[1].startswith("'+")
+    assert row[2].startswith("'@")
+    conn.close()
