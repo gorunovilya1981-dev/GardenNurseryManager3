@@ -99,12 +99,13 @@ class StockService:
                     (quantity, quantity, item["plant_id"]),
                 )
                 self.conn.execute(
-                    """INSERT INTO moves(plant_id,kind,qty,cost,price,note,order_id,order_item_id,created_at_utc)
-                       VALUES(?,'SALE',?,?,?,?,?,?,?)""",
+                    """INSERT INTO moves(plant_id,kind,qty,cost,price,cost_kop,price_kop,note,order_id,order_item_id,created_at_utc)
+                       VALUES(?,'SALE',?,?,?,?,?,?,?,?,?)""",
                     (
                         item["plant_id"], quantity, item["unit_cost_kop"] / 100,
-                        item["unit_price_kop"] / 100, f"Заказ {order_id}",
-                        order_id, item["id"], datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        item["unit_price_kop"] / 100, item["unit_cost_kop"], item["unit_price_kop"],
+                        f"Заказ {order_id}", order_id, item["id"],
+                        datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     ),
                 )
 
@@ -112,7 +113,7 @@ class StockService:
         """Возвращает ранее отгруженные позиции и записывает движения RETURN."""
         with self._transaction():
             moves = self.conn.execute(
-                "SELECT plant_id,order_item_id,qty,cost,price FROM moves "
+                "SELECT plant_id,order_item_id,qty,cost,price,cost_kop,price_kop FROM moves "
                 "WHERE order_id=? AND kind='SALE'",
                 (order_id,),
             ).fetchall()
@@ -123,10 +124,11 @@ class StockService:
                     (quantity, move["plant_id"]),
                 )
                 self.conn.execute(
-                    """INSERT INTO moves(plant_id,kind,qty,cost,price,note,order_id,order_item_id,created_at_utc)
-                       VALUES(?,'RETURN',?,?,?,?,?,?,?)""",
+                    """INSERT INTO moves(plant_id,kind,qty,cost,price,cost_kop,price_kop,note,order_id,order_item_id,created_at_utc)
+                       VALUES(?,'RETURN',?,?,?,?,?,?,?,?,?)""",
                     (
                         move["plant_id"], quantity, move["cost"], move["price"],
-                        f"Возврат заказа {order_id}", order_id, move["order_item_id"], datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        move["cost_kop"], move["price_kop"], f"Возврат заказа {order_id}",
+                        order_id, move["order_item_id"], datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     ),
                 )
