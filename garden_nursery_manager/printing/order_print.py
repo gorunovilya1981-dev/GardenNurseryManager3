@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 from pathlib import Path
+from PySide6.QtCore import QMarginsF
 from PySide6.QtGui import QTextDocument, QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog, QPrintDialog
 from PySide6.QtWidgets import QFileDialog
@@ -67,41 +68,49 @@ class OrderPrintService:
             rows.append(f"<tr><td>{i}</td><td>{_e(item['sku_snapshot'])}</td><td>{_e(item['name_snapshot'])}</td><td>{_e(item['pot_snapshot'])}</td><td>{item['qty']:g}</td><td>{money(item['unit_price_kop'])}</td><td>{money(discount)}</td><td>{money(item['line_net_kop'])}</td>{extra}</tr>")
         company=self.settings.get("company_name","") or ""
         logo=self.settings.get("logo_path","") or ""
-        logo_html=f'<img src="{_e(logo)}" height="65">' if logo and Path(logo).is_file() else ""
+        logo_html=f'<img src="{_e(logo)}" height="28">' if logo and Path(logo).is_file() else ""
         footer=_e(self.settings.get("print_footer_text",""))
         cols="<th>Закупка</th><th>Прибыль*</th>" if internal else ""
         status={"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(order["status"],order["status"])
         html_doc=f"""<html><head><meta charset="utf-8"><style>
-        body{{font-family:'Arial';font-size:9pt;color:#202820}}h1{{font-size:18pt;color:#234b2b}}
-        table{{width:100%;border-collapse:collapse}}td,th{{border:1px solid #9aa99a;padding:5px}}th{{background:#edf3ed}}
-        .muted{{color:#586658}}.total{{font-size:14pt;font-weight:bold;text-align:right}}
+        @page{{margin:0}}
+        body{{font-family:Arial,sans-serif;font-size:6.5pt;line-height:1.05;color:#202820;margin:0;padding:0}}
+        h1{{font-size:10pt;color:#234b2b;margin:0 0 2px 0}}
+        h3{{font-size:7pt;margin:3px 0 1px 0}}
+        p{{margin:2px 0}}
+        table{{width:100%;border-collapse:collapse;margin:2px 0}}
+        td,th{{border:1px solid #9aa99a;padding:1.5px 3px;line-height:1.0}}
+        th{{background:#edf3ed;font-size:6pt}}
+        .muted{{color:#586658}}.total{{font-size:9pt;font-weight:bold;text-align:right;margin:2px 0}}
+        .company td{{vertical-align:top}} .items td{{white-space:nowrap}}
+        .items td:nth-child(3){{white-space:normal}}
+        .signatures td{{padding-top:5px}}
         </style></head><body>
-        <table style="border:0"><tr><td style="border:0">{logo_html}<h1>{_e(company or 'Заказ')}</h1>
+        <table class="company" style="border:0"><tr><td style="border:0">{logo_html}<h1>{_e(company or 'Заказ')}</h1>
         {_e(self.settings.get('company_inn',''))}<br>{_e(self.settings.get('company_address',''))}<br>
         {_e(self.settings.get('company_phone',''))} · {_e(self.settings.get('company_email',''))}</td>
         <td style="border:0;text-align:right"><h1>ЗАКАЗ № {_e(order['number'])}</h1>
         Дата: {_e(order['created_at'])}<br>Статус: {_e(status)}<br>Менеджер: {_e(order['manager'])}<br>
         Доставка: {_e(order['delivery_date']) or '—'}</td></tr></table>
-        <h3>Покупатель</h3>{_e(order['customer_name'])}<br>Телефон: {_e(order['customer_phone'])}<br>
-        ИНН: {_e(order['customer_inn'])}<br>Адрес: {_e(order['address_text'])}<br>
-        <h3>Позиции</h3><table><thead><tr><th>№</th><th>Артикул</th><th>Наименование</th><th>Горшок / категория</th><th>Кол-во</th><th>Цена</th><th>Скидка</th><th>Сумма</th>{cols}</tr></thead>
+        <h3>Покупатель</h3>{_e(order['customer_name'])} · Телефон: {_e(order['customer_phone'])} · ИНН: {_e(order['customer_inn'])} · Адрес: {_e(order['address_text'])}
+        <h3>Позиции</h3><table class="items"><thead><tr><th>№</th><th>Артикул</th><th>Наименование</th><th>Горшок / категория</th><th>Кол-во</th><th>Цена</th><th>Скидка</th><th>Сумма</th>{cols}</tr></thead>
         <tbody>{''.join(rows)}</tbody></table>
         <p>Подытог: {money(order['subtotal_gross_kop'])}<br>Скидки по позициям: {money(order['line_discount_total_kop'])}<br>
         Скидка на заказ: {money(order['order_discount_kop'])}<br>Доставка: {money(order['delivery_cost_kop'])}</p>
         <p class="total">ИТОГО: {money(order['total_kop'])}</p>
         <p><b>Сумма прописью:</b> {_e(amount_in_words(order['total_kop']))}</p>
         <p>Комментарий: {_e(order['comment'])}</p><p>{footer}</p>
-        <br><table><tr><td style="border:0">Отпустил: __________________</td><td style="border:0">Получил: __________________</td></tr></table>
+        <br><table class="signatures"><tr><td style="border:0">Отпустил: __________________</td><td style="border:0">Получил: __________________</td></tr></table>
         {'<p class="muted">* Внутренний документ: закупочная стоимость и расчётная прибыль.</p>' if internal else ''}
         </body></html>"""
         doc=QTextDocument()
         doc.setHtml(html_doc)
-        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4).size(QPageSize.Unit.Point))
+        doc.setPageSize(QPageSize(QPageSize.PageSizeId.A4).size(QPageSize.Unit.Point).transposed())
         return doc
 
     def preview(self, order_id: int, parent=None, internal: bool=False):
         printer=QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
+        printer.setPageOrientation(QPageLayout.Orientation.Landscape); printer.setPageMargins(QMarginsF(6, 6, 6, 6), QPageLayout.Unit.Millimeter)
         dialog=QPrintPreviewDialog(printer,parent)
         doc=self.document(order_id,internal)
         dialog.paintRequested.connect(doc.print_)
