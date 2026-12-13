@@ -91,3 +91,19 @@ def test_restoring_legacy_database_only_backup_preserves_current_photos(tmp_path
     assert conn.execute("SELECT value FROM sample").fetchone()[0] == "legacy"
     conn.close()
     assert (photos / "keep.jpg").read_bytes() == b"keep"
+
+
+
+def test_backup_validation_detects_photo_tampering(tmp_path):
+    database = tmp_path / "nursery.sqlite3"
+    backups = tmp_path / "backups"
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "plant.jpg").write_bytes(b"original")
+    _database(database, "safe")
+    backup_path = create_backup(database, backups, photos)
+
+    (backup_path.with_suffix(".photos") / "plant.jpg").write_bytes(b"changed")
+
+    with pytest.raises(ValueError, match="фотографий"):
+        validate_backup(backup_path)
