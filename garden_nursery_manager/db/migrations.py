@@ -55,6 +55,28 @@ def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
 
 
+def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
+    """Добавляет целочисленные денежные поля и переносит суммы без потери копеек."""
+    plants_cost_missing = "cost_kop" not in _columns(conn, "plants")
+    plants_price_missing = "price_kop" not in _columns(conn, "plants")
+    moves_cost_missing = "cost_kop" not in _columns(conn, "moves")
+    moves_price_missing = "price_kop" not in _columns(conn, "moves")
+
+    _add_column(conn, "plants", "cost_kop", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "plants", "price_kop", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "moves", "cost_kop", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "moves", "price_kop", "INTEGER NOT NULL DEFAULT 0")
+
+    if plants_cost_missing:
+        conn.execute("UPDATE plants SET cost_kop=CAST(ROUND(COALESCE(cost,0)*100) AS INTEGER)")
+    if plants_price_missing:
+        conn.execute("UPDATE plants SET price_kop=CAST(ROUND(COALESCE(price,0)*100) AS INTEGER)")
+    if moves_cost_missing:
+        conn.execute("UPDATE moves SET cost_kop=CAST(ROUND(COALESCE(cost,0)*100) AS INTEGER)")
+    if moves_price_missing:
+        conn.execute("UPDATE moves SET price_kop=CAST(ROUND(COALESCE(price,0)*100) AS INTEGER)")
+
+
 def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     """Обновляет схему последовательно, сохраняя исходные данные."""
     path = Path(db_path)
@@ -70,6 +92,7 @@ def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     migrations = {
         0: _migrate_0_to_1,
         1: _migrate_1_to_2,
+        2: _migrate_2_to_3,
     }
     try:
         conn.execute("BEGIN IMMEDIATE")
