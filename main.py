@@ -171,7 +171,7 @@ class PlantForm(QDialog):
     keys=("sku","name","latin","variety","category","height","age","pot")
     labels=("Артикул","Название *","Латинское имя","Сорт","Категория","Высота","Возраст","Размер горшка")
     def __init__(self,parent,plant=None):
-        super().__init__(parent);self.setWindowTitle("Карточка растения");self.resize(480,540);self.photo=plant["photo"] if plant else ""
+        super().__init__(parent);self.setWindowTitle("Карточка растения");self.resize(480,540);self.photo=plant["photo"] if plant else "";self.photo_source=None
         lay=QVBoxLayout(self);form=QFormLayout();lay.addLayout(form);self.ed={}
         for k,l in zip(self.keys,self.labels):
             e=QLineEdit((plant[k] or "") if plant else "");self.ed[k]=e;form.addRow(l,e)
@@ -185,10 +185,16 @@ class PlantForm(QDialog):
     def pick(self):
         f,_=QFileDialog.getOpenFileName(self,"Выберите фото","","Images (*.jpg *.png *.jpeg *.webp)")
         if f:
-            try:
-                dst=PHOTOS/(datetime.now().strftime("%Y%m%d_%H%M%S_")+Path(f).name);shutil.copy2(f,dst);self.photo=str(dst);self.photoLabel.setText(dst.name)
-            except Exception as e:QMessageBox.warning(self,"Ошибка","Не удалось скопировать фото: "+str(e))
+            self.photo_source = Path(f)
+            self.photoLabel.setText(self.photo_source.name)
     def data(self) -> tuple[str | int | float, ...]:
+        if self.photo_source is not None:
+            destination = PHOTOS / (
+                datetime.now().strftime("%Y%m%d_%H%M%S_%f_") + self.photo_source.name
+            )
+            shutil.copy2(self.photo_source, destination)
+            self.photo = str(destination)
+            self.photo_source = None
         values: list[str | int | float] = [
             self.ed[k].text().strip() for k in self.keys
         ]
