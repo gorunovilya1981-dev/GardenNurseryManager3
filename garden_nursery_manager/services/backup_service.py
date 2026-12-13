@@ -160,7 +160,7 @@ def restore_backup(
     target_database = Path(database_path)
     target_photos = Path(photos_dir)
     backup_directory = Path(backups_dir)
-    manifest = validate_backup(source_backup)
+    validate_backup(source_backup)
 
     target_database.parent.mkdir(parents=True, exist_ok=True)
     target_photos.parent.mkdir(parents=True, exist_ok=True)
@@ -176,28 +176,33 @@ def restore_backup(
         shutil.rmtree(staged_photos)
 
     # Сначала готовим обе части восстановления. Исходная БД пока не затронута.
-    source = sqlite3.connect(source_backup, timeout=30)
-    destination = sqlite3.connect(staged_database)
     try:
-        source.backup(destination)
-        integrity = destination.execute("PRAGMA integrity_check").fetchone()[0]
-    finally:
-        destination.close()
-        source.close()
-    if integrity != "ok":
+        source = sqlite3.connect(source_backup, timeout=30)
+        destination = sqlite3.connect(staged_database)
+        try:
+            source.backup(destination)
+            integrity = destination.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            destination.close()
+            source.close()
+        if integrity != "ok":
+            raise ValueError("Восстанавливаемая база не прошла проверку целостности")
+
+        source_photos = _photo_path(source_backup)
+        if source_photos.is_dir():
+            shutil.copytree(source_photos, staged_photos)
+        else:
+            staged_photos.mkdir(parents=True, exist_ok=True)
+
+        # Сохраняем текущее состояние до замены.
+        pre_restore_backup = create_backup(
+            target_database, backup_directory, target_photos
+        )
+    except Exception:
         staged_database.unlink(missing_ok=True)
-        raise ValueError("Восстанавливаемая база не прошла проверку целостности")
-
-    source_photos = _photo_path(source_backup)
-    if source_photos.is_dir():
-        shutil.copytree(source_photos, staged_photos)
-    else:
-        staged_photos.mkdir(parents=True, exist_ok=True)
-
-    # Сохраняем текущее состояние до замены.
-    pre_restore_backup = create_backup(
-        target_database, backup_directory, target_photos
-    )
+        if staged_photos.exists():
+            shutil.rmtree(staged_photos, ignore_errors=True)
+        raise
 
     moved_old_photos = False
     try:
