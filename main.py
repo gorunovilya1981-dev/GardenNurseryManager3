@@ -10,6 +10,7 @@ from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
 from garden_nursery_manager.services.plant_import import import_plants
+from garden_nursery_manager.services.backup_service import create_backup, restore_backup as restore_database
 
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
@@ -46,17 +47,10 @@ def initial_stock_quantity(value):
 
 def backup():
     try:
-        if not DB.exists():return None
-        c=sqlite3.connect(DB);c.execute("PRAGMA wal_checkpoint(FULL)");c.close()
-        f=BACKUPS/f"backup_{datetime.now():%Y%m%d_%H%M%S}.sqlite3";shutil.copy2(DB,f)
-        old=sorted(BACKUPS.glob("backup_*.sqlite3"),key=lambda sort_candidate:sort_candidate.stat().st_mtime,reverse=True)
-        for backup_file in old[30:]:
-            try:backup_file.unlink()
-            except OSError as cleanup_error:
-                print("Backup cleanup:", cleanup_error)
-        return f
-    except (sqlite3.Error, OSError) as e:
-        print("Backup:",e);return None
+        return create_backup(DB, BACKUPS, PHOTOS, keep=30)
+    except (sqlite3.Error, OSError, ValueError, shutil.Error) as e:
+        print("Backup:", e)
+        return None
 
 class DBStore:
     def __init__(self):
@@ -220,7 +214,7 @@ class PlantForm(QDialog):
 
 class Main(QMainWindow):
     def __init__(self):
-        super().__init__();self.db=DBStore();migrate(self.db.c,DB);self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
+        super().__init__();self._database_closed=False;self.db=DBStore();migrate(self.db.c,DB);self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
         # Виджеты страниц создаются фабричными методами ниже, но атрибуты
         # объявлены здесь заранее для явной структуры состояния окна.
         self.metrics=[]
@@ -306,11 +300,43 @@ class Main(QMainWindow):
         return w
     def backups(self):
         w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
-        f,v=self.card();v.addWidget(QLabel("База: "+str(DB)));v.addWidget(QLabel("Резервные копии: "+str(BACKUPS)));b=QPushButton("Создать копию сейчас");b.clicked.connect(self.make_backup);v.addWidget(b);l.addWidget(f);l.addStretch();return w
+        f,v=self.card();v.addWidget(QLabel("База: "+str(DB)));v.addWidget(QLabel("Резервные копии: "+str(BACKUPS)));b=QPushButton("Создать копию сейчас");b.clicked.connect(self.make_backup);v.addWidget(b);restore=QPushButton("Восстановить из копии");restore.setObjectName("secondary");restore.clicked.connect(self.restore_backup);v.addWidget(restore);l.addWidget(f);l.addStretch();return w
     def make_backup(self):
         f=backup()
         if f:QMessageBox.information(self,"Резервные копии","Копия сохранена:\n"+str(f))
         else:QMessageBox.warning(self,"Резервные копии","Не удалось создать копию (см. консоль)")
+
+    def restore_backup(self):
+        path,_=QFileDialog.getOpenFileName(
+            self,"Выберите резервную копию",str(BACKUPS),"SQLite (*.sqlite3)"
+        )
+        if not path:
+            return
+        answer=QMessageBox.question(
+            self,"Восстановление базы",
+            "Текущая база и фотографии будут заменены выбранной копией. "
+            "Перед заменой будет создана дополнительная резервная копия. "
+            "Приложение закроется; после восстановления его нужно запустить снова. Продолжить?"
+        )
+        if answer!=QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.db.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.c.close()
+            self._database_closed=True
+            pre_restore=restore_database(path,DB,BACKUPS,PHOTOS)
+            QMessageBox.information(
+                self,"Восстановление завершено",
+                "Данные восстановлены. Предыдущая база сохранена в копии:\\n"
+                +str(pre_restore)+"\\n\\nЗапустите приложение повторно."
+            )
+        except (sqlite3.Error,OSError,ValueError,shutil.Error) as exc:
+            QMessageBox.critical(
+                self,"Ошибка восстановления",
+                str(exc)+"\\nИсходная база не должна быть затронута, если проверка копии не прошла."
+            )
+        finally:
+            QApplication.quit()
     @staticmethod
     def rows(table,data,fn):
         table.setRowCount(len(data))
@@ -408,7 +434,12 @@ class Main(QMainWindow):
                 QMessageBox.information(self,"Экспорт","Файл сохранён: "+p)
             except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def closeEvent(self,e):
-        backup();self.db.c.execute("PRAGMA wal_checkpoint(FULL)");self.db.c.close();e.accept()
+        if not self._database_closed:
+            backup()
+            self.db.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.c.close()
+            self._database_closed=True
+        e.accept()
 
 if __name__=="__main__":
     application=QApplication(sys.argv);application.setStyle("Fusion");application.setStyleSheet(STYLE);main_window=Main();main_window.show();sys.exit(application.exec())
