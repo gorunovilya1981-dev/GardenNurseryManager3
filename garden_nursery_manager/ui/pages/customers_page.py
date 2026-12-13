@@ -9,7 +9,7 @@ class CustomersPage(QWidget):
         root=QVBoxLayout(self); title=QLabelProxy("Покупатели"); root.addWidget(title)
         bar=QHBoxLayout(); self.search=QLineEdit(); self.search.setPlaceholderText("Поиск по ФИО, телефону, email или адресу…"); self.search.textChanged.connect(self.refresh); bar.addWidget(self.search,1)
         self.archived=QCheckBox("Показывать архив"); self.archived.stateChanged.connect(self.refresh); bar.addWidget(self.archived)
-        for label,slot in [("＋ Добавить",self.add),("Редактировать",self.edit),("Адрес",self.address),("В архив",self.archive),("Экспорт CSV",self.export)]:
+        for label,slot in [("＋ Добавить",self.add),("Редактировать",self.edit),("В архив",self.archive),("Экспорт CSV",self.export)]:
             b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar); self.model=RecordsModel([("full_name","Покупатель"),("phone","Телефон"),("email","Email"),("client_type_label","Тип"),("personal_discount_pct","Скидка, %"),("archive_label","Архив")]); self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
     def selected(self):
@@ -20,27 +20,27 @@ class CustomersPage(QWidget):
         self.model.set_rows([dict(row)|{"client_type_label":labels.get(row["client_type"],row["client_type"]),
             "archive_label":"Да" if row["is_archived"] else "Нет"} for row in rows])
     def add(self):
-        dlg=CustomerForm(self)
+        dlg=CustomerForm(self, conn=self.conn)
         if dlg.exec():
             try:
                 data=dlg.data(); duplicates=self.service.find_duplicates(data["phone"])
                 if duplicates and QMessageBox.question(self,"Возможный дубль",f"Найдено совпадений по телефону: {len(duplicates)}. Всё равно сохранить?")!=QMessageBox.StandardButton.Yes:return
-                self.service.save(data); self.refresh()
+                addresses=data.pop("addresses")
+                customer_id=self.service.save(data)
+                self.service.replace_addresses(customer_id, addresses)
+                self.refresh()
             except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
     def edit(self):
         row=self.selected()
         if not row:return
-        dlg=CustomerForm(self,row)
+        dlg=CustomerForm(self,row,self.conn)
         if dlg.exec():
-            try:self.service.save(dlg.data(),row["id"]); self.refresh()
-            except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
-    def address(self):
-        row=self.selected()
-        if not row:return
-        value,ok=QInputDialog.getText(self,"Адрес доставки","Введите адрес:")
-        if ok and value.strip():
-            primary=QMessageBox.question(self,"Основной адрес","Сделать адрес основным?")==QMessageBox.StandardButton.Yes
-            try:self.service.add_address(row["id"],value,primary); QMessageBox.information(self,"Адрес","Адрес сохранён.")
+            try:
+                data=dlg.data()
+                addresses=data.pop("addresses")
+                self.service.save(data,row["id"])
+                self.service.replace_addresses(row["id"], addresses)
+                self.refresh()
             except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
     def archive(self):
         row=self.selected()
