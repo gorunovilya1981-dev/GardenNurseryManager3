@@ -149,5 +149,19 @@ d.data_ = d.data()
 assert d.data()[1]=="Туя Смарагд"
 print("OK PlantForm")
 
+# Selecting a photo does not copy it until the form is accepted and saved.
+photo_source = os.path.join(tmp, "plant-photo.jpg")
+with open(photo_source, "wb") as photo_file:
+    photo_file.write(b"test-image")
+main.QFileDialog.getOpenFileName = staticmethod(
+    lambda *_args, **_kwargs: (photo_source, "Images (*.jpg)")
+)
+photo_form = PlantForm(m)
+photo_form.pick()
+assert photo_form.photo_source == main.Path(photo_source)
+assert not list(main.PHOTOS.glob("*plant-photo.jpg"))
+photo_form.reject()
+print("OK cancelled photo selection leaves no copied file")
+
 m.close()
 print("\nALL TESTS PASSED")
