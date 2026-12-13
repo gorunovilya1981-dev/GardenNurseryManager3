@@ -41,7 +41,7 @@ class DBStore:
         CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY,plant_id INTEGER,kind TEXT,qty INTEGER,cost REAL,price REAL,note TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);""");self.c.commit()
     def plants(self,q=""):
         s="%"+q+"%"
-        return self.c.execute("SELECT * FROM plants WHERE name LIKE ? OR sku LIKE ? OR latin LIKE ? OR category LIKE ? ORDER BY name",(s,s,s,s)).fetchall()
+        return self.c.execute("SELECT * FROM plants WHERE is_archived=0 AND (name LIKE ? OR sku LIKE ? OR latin LIKE ? OR category LIKE ?) ORDER BY name",(s,s,s,s)).fetchall()
     def get(self,i):return self.c.execute("SELECT * FROM plants WHERE id=?",(i,)).fetchone()
     def save(self,d: tuple[str | int | float, ...],i=None):
         try:
@@ -112,13 +112,16 @@ class DBStore:
                 (i,k,qty,float(cost_value),float(price_value),note,datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
     def summary(self):
-        a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants").fetchone()
+        a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants WHERE is_archived=0").fetchone()
         b=self.c.execute("SELECT SUM(qty) sold_today,SUM(qty*price) revenue_today,SUM(qty*(price-cost)) profit_today FROM moves WHERE kind='SALE' AND date(created)=date('now','localtime')").fetchone()
         m=self.c.execute("SELECT SUM(qty*price) revenue_month,SUM(qty*(price-cost)) profit_month FROM moves WHERE kind='SALE' AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')").fetchone()
         return dict(a)|dict(b)|dict(m)
+    def archive(self,i):
+        with self.c:
+            self.c.execute("UPDATE plants SET is_archived=1 WHERE id=?",(i,))
     def history(self):
-        # LEFT JOIN: история операций сохраняется даже после удаления карточки растения
-        return self.c.execute("SELECT moves.*,plants.name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id ORDER BY moves.id DESC LIMIT 300").fetchall()
+        # LEFT JOIN: история операций сохраняется после архивирования карточки
+        return self.c.execute("SELECT moves.*,plants.name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id ORDER BY moves.id DESC").fetchall()
 
 STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
 
@@ -298,7 +301,7 @@ class Main(QMainWindow):
     def delete(self):
         i=self.selected()
         if i and QMessageBox.question(self,"Удалить","Удалить карточку растения? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.StandardButton.Yes:
-            self.db.c.execute("DELETE FROM plants WHERE id=?",(i,));self.db.c.commit();self.refresh()
+            self.db.archive(i);self.refresh()
     def do_move_page(self,k):
         o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
     def do_move(self,k,combo,qty,cost,price,note):
