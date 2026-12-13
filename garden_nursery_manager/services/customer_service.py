@@ -72,7 +72,10 @@ class CustomerService:
     def archive(self, customer_id: int) -> None:
         self.conn.execute("UPDATE customers SET is_archived=1,updated_at=CURRENT_TIMESTAMP WHERE id=?", (customer_id,)); self.conn.commit()
     def search(self, query: str = "", include_archived: bool = False, client_type: str | None = None) -> list[sqlite3.Row]:
-        sql = """SELECT DISTINCT c.* FROM customers c LEFT JOIN customer_addresses a ON a.customer_id=c.id WHERE (c.full_name LIKE ? OR c.phone LIKE ? OR COALESCE(c.email,'') LIKE ? OR COALESCE(a.address,'') LIKE ?)"""
+        sql = """SELECT DISTINCT c.*,
+            COALESCE((SELECT address FROM customer_addresses
+                WHERE customer_id=c.id ORDER BY is_primary DESC,id LIMIT 1),'') AS primary_address
+            FROM customers c LEFT JOIN customer_addresses a ON a.customer_id=c.id WHERE (c.full_name LIKE ? OR c.phone LIKE ? OR COALESCE(c.email,'') LIKE ? OR COALESCE(a.address,'') LIKE ?)"""
         term = f"%{query}%"; args: list[object] = [term]*4
         if not include_archived: sql += " AND c.is_archived=0"
         if client_type: sql += " AND c.client_type=?"; args.append(client_type)
