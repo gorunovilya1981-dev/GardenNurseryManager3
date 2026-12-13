@@ -41,8 +41,8 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
     assert "created_at_utc" in {
         row[1] for row in conn.execute("PRAGMA table_info(moves)")
     }
-    assert conn.execute("SELECT cost_kop, price_kop FROM plants WHERE id=9").fetchone() == (1234, 5678)
-    assert conn.execute("SELECT cost_kop, price_kop FROM moves WHERE id=4").fetchone() == (345, 456)
+    assert tuple(conn.execute("SELECT cost_kop, price_kop FROM plants WHERE id=9").fetchone()) == (1234, 5678)
+    assert tuple(conn.execute("SELECT cost_kop, price_kop FROM moves WHERE id=4").fetchone()) == (345, 456)
     assert migrate(conn, path) is None
     conn.close()
 
