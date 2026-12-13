@@ -28,6 +28,12 @@ def money_to_kopecks(value):
     return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def csv_safe_cell(value):
+    if isinstance(value, str) and value.lstrip(" \\t\\r\\n").startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
 def initial_stock_quantity(value):
     try:
         quantity = Decimal(str(value))
@@ -398,7 +404,7 @@ class Main(QMainWindow):
             try:
                 with open(p,"w",newline="",encoding="utf-8-sig") as f:
                     w=csv.writer(f,delimiter=";");w.writerow(["Дата","Растение","Тип","Количество","Закупка","Продажа","Комментарий"])
-                    for move_row in self.db.history():w.writerow([move_row["created"],move_row["name"] or "",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],move_row["cost"],move_row["price"],move_row["note"]])
+                    for move_row in self.db.history():w.writerow([csv_safe_cell(move_row["created"]),csv_safe_cell(move_row["name"] or ""),csv_safe_cell(KINDS.get(move_row["kind"],move_row["kind"])),move_row["qty"],move_row["cost"],move_row["price"],csv_safe_cell(move_row["note"] or "")])
                 QMessageBox.information(self,"Экспорт","Файл сохранён: "+p)
             except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def closeEvent(self,e):
