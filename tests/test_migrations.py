@@ -7,6 +7,6 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
  b=migrate(c,p); assert b and b.exists()
  assert tuple(c.execute('SELECT id,name,qty,qty_reserved FROM plants').fetchone())==(9,'Туя',15,0)
  assert tuple(c.execute('SELECT id,kind FROM moves').fetchone())==(4,'SALE')
- assert c.execute('PRAGMA user_version').fetchone()[0]==1
- assert migrate(c,p) is None
+ assert c.execute('PRAGMA user_version').fetchone()[0]==2
+ assert migrate(c,p) is None\n assert 'is_archived' in {row[1] for row in c.execute('PRAGMA table_info(plants)')}\n assert 'created_at_utc' in {row[1] for row in c.execute('PRAGMA table_info(moves)')}
  c.close()
