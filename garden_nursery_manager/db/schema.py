@@ -1,5 +1,5 @@
 """DDL новой схемы приложения."""
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 NEW_TABLES = (
 """CREATE TABLE IF NOT EXISTS customers (
  id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL, phone_norm TEXT,
@@ -50,4 +50,6 @@ INDEXES = (
 "CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at)",
 "CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)",
 "CREATE INDEX IF NOT EXISTS idx_order_items_plant ON order_items(plant_id)",
+"CREATE INDEX IF NOT EXISTS idx_plants_archived ON plants(is_archived)",
+"CREATE INDEX IF NOT EXISTS idx_moves_created_utc ON moves(created_at_utc)",
 )
