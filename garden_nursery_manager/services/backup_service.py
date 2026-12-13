@@ -21,11 +21,15 @@ def _digest(path: Path) -> str:
 def _integrity_check(path: Path) -> None:
     if not path.is_file():
         raise ValueError("Файл резервной копии не найден")
-    conn = sqlite3.connect(path)
+    conn = None
     try:
+        conn = sqlite3.connect(path)
         result = conn.execute("PRAGMA integrity_check").fetchone()[0]
+    except sqlite3.Error as exc:
+        raise ValueError("Файл не является целой базой SQLite") from exc
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
     if result != "ok":
         raise ValueError(f"Проверка целостности SQLite не пройдена: {result}")
 
