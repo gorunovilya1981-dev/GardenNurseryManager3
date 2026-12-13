@@ -53,8 +53,8 @@ class DBStore:
                     if int(d[8]) != int(current["qty"] or 0):
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
-                        "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,photo=?,notes=? WHERE id=?",
-                        (d[0].strip() or None,d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[10],d[11],d[12],i),
+                        "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,price_kop=?,photo=?,notes=? WHERE id=?",
+                        (d[0].strip() or None,d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[10],int((Decimal(str(d[10]))*100).quantize(Decimal("1"),rounding=ROUND_HALF_UP)),d[11],d[12],i),
                     )
                 else:
                     initial_qty = int(d[8])
@@ -63,6 +63,9 @@ class DBStore:
                         (d[0].strip() or None,*d[1:8],d[9],d[10],d[11],d[12]),
                     )
                     plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
+                    initial_cost_kop = int((Decimal(str(d[9])) * 100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+                    initial_price_kop = int((Decimal(str(d[10])) * 100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+                    self.c.execute("UPDATE plants SET cost_kop=?,price_kop=? WHERE id=?",(initial_cost_kop,initial_price_kop,plant_id))
                     if initial_qty:
                         self.move(
                             plant_id, "OPENING_BALANCE", initial_qty,
@@ -84,6 +87,8 @@ class DBStore:
         if not cost_value.is_finite() or cost_value < 0 or not price_value.is_finite() or price_value < 0:
             raise ValueError("Цены не могут быть отрицательными или бесконечными")
         qty = int(quantity)
+        cost_kop = int((cost_value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        price_kop = int((price_value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         with self.c:
             pl=self.get(i)
             if pl is None:raise ValueError("Растение не найдено в базе")
@@ -97,27 +102,29 @@ class DBStore:
                     raise ValueError("Начальный остаток можно провести только один раз при создании карточки")
             if k=="PURCHASE":
                 new_qty = current_qty + qty
-                old_cost = Decimal(str(pl["cost"] or 0))
-                average_cost = (
-                    (Decimal(current_qty) * old_cost + Decimal(qty) * cost_value)
-                    / Decimal(new_qty)
-                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                self.c.execute("UPDATE plants SET qty=?,cost=? WHERE id=?",(new_qty,float(average_cost),i))
+                old_cost_kop = int(pl["cost_kop"] or 0)
+                average_cost_kop = int((
+                    Decimal(current_qty * old_cost_kop + qty * cost_kop) / Decimal(new_qty)
+                ).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                self.c.execute(
+                    "UPDATE plants SET qty=?,cost=?,cost_kop=? WHERE id=?",
+                    (new_qty,average_cost_kop/100,average_cost_kop,i),
+                )
             elif k=="OPENING_BALANCE":
-                self.c.execute("UPDATE plants SET qty=?,cost=? WHERE id=?",(qty,float(cost_value),i))
+                self.c.execute("UPDATE plants SET qty=?,cost=?,cost_kop=? WHERE id=?",(qty,float(cost_value),cost_kop,i))
             else:
                 self.c.execute("UPDATE plants SET qty=qty-? WHERE id=?",(qty,i))
             self.c.execute(
-                "INSERT INTO moves(plant_id,kind,qty,cost,price,note,created_at_utc) VALUES(?,?,?,?,?,?,?)",
-                (i,k,qty,float(cost_value),float(price_value),note,datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                "INSERT INTO moves(plant_id,kind,qty,cost,price,cost_kop,price_kop,note,created_at_utc) VALUES(?,?,?,?,?,?,?,?,?)",
+                (i,k,qty,float(cost_value),float(price_value),cost_kop,price_kop,note,datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
     def summary(self):
-        a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost) cost,SUM(qty*price) value FROM plants WHERE is_archived=0").fetchone()
-        b=self.c.execute("""SELECT SUM(qty) sold_today,SUM(qty*price) revenue_today,
-            SUM(qty*(price-cost)) profit_today FROM moves WHERE kind='SALE' AND
+        a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost_kop)/100.0 cost,SUM(qty*price_kop)/100.0 value FROM plants WHERE is_archived=0").fetchone()
+        b=self.c.execute("""SELECT SUM(qty) sold_today,SUM(qty*price_kop)/100.0 revenue_today,
+            SUM(qty*(price_kop-cost_kop))/100.0 profit_today FROM moves WHERE kind='SALE' AND
             ((created_at_utc IS NOT NULL AND date(created_at_utc)=date('now'))
              OR (created_at_utc IS NULL AND date(created)=date('now','localtime')))""").fetchone()
-        m=self.c.execute("""SELECT SUM(qty*price) revenue_month,SUM(qty*(price-cost)) profit_month
+        m=self.c.execute("""SELECT SUM(qty*price_kop)/100.0 revenue_month,SUM(qty*(price_kop-cost_kop))/100.0 profit_month
             FROM moves WHERE kind='SALE' AND
             ((created_at_utc IS NOT NULL AND strftime('%Y-%m',created_at_utc)=strftime('%Y-%m','now'))
              OR (created_at_utc IS NULL AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')))""").fetchone()
@@ -320,8 +327,8 @@ class Main(QMainWindow):
                 if len(found)==1:pid=found[0]["id"]
             if pid is None:raise ValueError("Выберите растение из списка")
             p=self.db.get(pid)
-            c=cost.value() if (k=="PURCHASE" and cost is not None) else p["cost"]
-            pr=price.value() if (k=="SALE" and price is not None and price.value()>0) else p["price"]
+            c=cost.value() if (k=="PURCHASE" and cost is not None) else p["cost_kop"]/100
+            pr=price.value() if (k=="SALE" and price is not None and price.value()>0) else p["price_kop"]/100
             self.db.move(pid,k,qty.value(),c,pr,note.text())
             QMessageBox.information(self,"Готово","Операция сохранена");qty.setValue(1);note.clear();self.refresh()
         except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
