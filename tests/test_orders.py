@@ -11,8 +11,10 @@ def test_number_status_and_stock_cycle(tmp_path):
  s.add_item(oid,{'plant_id':1,'name':'Пион','qty':2,'unit_price_kop':20000,'unit_cost_kop':10000})
  s.transition(oid,'confirmed'); assert c.execute('SELECT qty_reserved FROM plants WHERE id=1').fetchone()[0]==2
  s.transition(oid,'assembled'); s.transition(oid,'shipped'); assert tuple(c.execute('SELECT qty,qty_reserved FROM plants WHERE id=1').fetchone())==(6,0)
+ assert tuple(c.execute("SELECT cost_kop,price_kop FROM moves WHERE kind='SALE' AND order_id=?",(oid,)).fetchone())==(10000,20000)
  s.transition(oid,'cancelled',reason='Тест'); assert c.execute('SELECT qty FROM plants WHERE id=1').fetchone()[0]==8
  assert c.execute("SELECT COUNT(*) FROM moves WHERE kind='RETURN' AND order_id=?",(oid,)).fetchone()[0]==1
+ assert tuple(c.execute("SELECT cost_kop,price_kop FROM moves WHERE kind='RETURN' AND order_id=?",(oid,)).fetchone())==(10000,20000)
 
 def test_draft_only_can_be_deleted(tmp_path):
  c=database(tmp_path); s=OrderService(c); oid=s.create(); s.delete_draft(oid)
