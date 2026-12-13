@@ -160,7 +160,7 @@ def restore_backup(
     target_database = Path(database_path)
     target_photos = Path(photos_dir)
     backup_directory = Path(backups_dir)
-    validate_backup(source_backup)
+    manifest = validate_backup(source_backup)
 
     target_database.parent.mkdir(parents=True, exist_ok=True)
     target_photos.parent.mkdir(parents=True, exist_ok=True)
@@ -191,6 +191,9 @@ def restore_backup(
         source_photos = _photo_path(source_backup)
         if source_photos.is_dir():
             shutil.copytree(source_photos, staged_photos)
+        elif manifest.get("legacy") and target_photos.is_dir():
+            # Старые копии не содержали фотоархив; не удаляем текущие фотографии.
+            shutil.copytree(target_photos, staged_photos)
         else:
             staged_photos.mkdir(parents=True, exist_ok=True)
 
