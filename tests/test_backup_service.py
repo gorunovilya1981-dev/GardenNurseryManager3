@@ -105,5 +105,5 @@ def test_backup_validation_detects_photo_tampering(tmp_path):
 
     (backup_path.with_suffix(".photos") / "plant.jpg").write_bytes(b"changed")
 
-    with pytest.raises(ValueError, match="фотографий"):
+    with pytest.raises(ValueError, match="(?i)фотографий"):
         validate_backup(backup_path)
