@@ -95,7 +95,8 @@ class OrderService:
     def update_header(self, order_id: int, customer_id: int | None, customer_snapshot: dict,
                       address: str = "", comment: str = "", internal_note: str = "",
                       manager: str = "", delivery_cost_kop: int = 0,
-                      discount_type: str | None = None, discount_value: float = 0):
+                      discount_type: str | None = None, discount_value: float = 0,
+                      source: str | None = None, contact: str | None = None):
         """Обновляет редактируемую часть документа и пересчитывает сумму."""
         order = self._get(order_id)
         if order["status"] not in EDITABLE:
@@ -109,7 +110,21 @@ class OrderService:
                 (customer_id, json.dumps(customer_snapshot, ensure_ascii=False), address, comment,
                  internal_note, manager, discount_type, discount_value, order_id))
             self.recalculate(order_id, discount_type, discount_value, delivery_cost_kop)
+            if source is not None or contact is not None:
+                self.set_source(order_id, source, contact)
             self._log(order_id, "header_updated", "Обновлены данные заказа")
+
+    def set_source(self, order_id: int, source: str | None = None, contact: str | None = None) -> None:
+        """Задаёт источник заказа и контакт покупателя (ник или ссылка); допустимо в любом статусе."""
+        self._get(order_id)
+        if source is not None and not source.strip():
+            raise ValueError("Источник заказа не может быть пустым")
+        with self._transaction():
+            if source is not None:
+                self.conn.execute("UPDATE orders SET source=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (source.strip(), order_id))
+            if contact is not None:
+                self.conn.execute("UPDATE orders SET contact=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (contact.strip(), order_id))
+            self._log(order_id, "source", f"Источник: {source or '—'}; контакт: {contact or '—'}")
 
     def remove_item(self, order_id: int, item_id: int):
         """Удаляет строку только из ещё редактируемого заказа."""

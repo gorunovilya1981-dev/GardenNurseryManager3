@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLine
 from ...services.order_service import OrderService,TRANSITIONS
 from ...services.money_service import rub, to_kopecks
 from ...printing.order_print import OrderPrintService
+from ...domain import SOURCES, DEFAULT_SOURCE
 from ..widgets.table_model import RecordsModel
 
 STATUS={"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}
@@ -24,7 +25,7 @@ class AddItemDialog(QDialog):
         self.cost=QDoubleSpinBox(); self.cost.setRange(0,100000000); self.cost.setDecimals(2)
         self.dtype=QComboBox(); self.dtype.addItem("Без скидки",None); self.dtype.addItem("Процент","percent"); self.dtype.addItem("Фиксированная сумма, ₽","fixed")
         self.discount_value=QDoubleSpinBox(); self.discount_value.setRange(0,100000000); self.discount_value.setDecimals(2)
-        for label,widget in [("Из каталога",self.plant),("Наименование *",self.name),("Артикул",self.sku),("Горшок / категория",self.pot),("Количество",self.qty),("Цена за единицу, ₽",self.price),("Закупка за единицу, ₽",self.cost),("Скидка",self.dtype),("Значение скидки",self.discount_value)]:form.addRow(label,widget)
+        for label,widget in [("Из каталога",self.plant),("Наименование *",self.name),("Артикул",self.sku),("Форма поставки",self.pot),("Количество",self.qty),("Цена за единицу, ₽",self.price),("Закупка за единицу, ₽",self.cost),("Скидка",self.dtype),("Значение скидки",self.discount_value)]:form.addRow(label,widget)
         self.plant.currentIndexChanged.connect(self.fill_plant)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)
     def fill_plant(self):
@@ -55,6 +56,10 @@ class OrderEditor(QDialog):
         self.customer.setCurrentIndex(max(0,self.customer.findData(order["customer_id"])))
         self.address=QComboBox(); self.address.setEditable(True); self.address.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.manager=QLineEdit(order["manager"] or "")
+        self.source=QComboBox(); self.source.addItems(SOURCES); current_source=order["source"] or DEFAULT_SOURCE
+        if self.source.findText(current_source)<0: self.source.addItem(current_source)
+        self.source.setCurrentText(current_source)
+        self.contact=QLineEdit(order["contact"] or ""); self.contact.setPlaceholderText("ник или ссылка покупателя")
         self.delivery=QDoubleSpinBox(); self.delivery.setRange(0,100000000); self.delivery.setDecimals(2); self.delivery.setValue((order["delivery_cost_kop"] or 0)/100)
         self.comment=QLineEdit(order["comment"] or ""); self.internal=QLineEdit(order["internal_note"] or "")
         self.dtype=QComboBox(); self.dtype.addItem("Без скидки",None); self.dtype.addItem("Процент","percent"); self.dtype.addItem("Фиксированная сумма, ₽","fixed")
@@ -66,6 +71,7 @@ class OrderEditor(QDialog):
         if self.status == "draft" and not order["order_discount_type"]:
             self.apply_customer_discount(self.customer.currentIndex())
         form.addRow("Покупатель",self.customer); form.addRow("Адрес доставки",self.address); form.addRow("Менеджер",self.manager)
+        form.addRow("Источник",self.source); form.addRow("Контакт (ник / ссылка)",self.contact)
         form.addRow("Доставка, ₽",self.delivery); form.addRow("Скидка на заказ",self.dtype); form.addRow("Значение скидки",self.discount_value)
         form.addRow("Комментарий клиенту",self.comment); form.addRow("Внутренняя заметка",self.internal)
         group=QGroupBox("Позиции"); gl=QVBoxLayout(group)
@@ -75,9 +81,9 @@ class OrderEditor(QDialog):
         add.clicked.connect(self.add_item); remove.clicked.connect(self.remove_item)
         self.total=QLabel(); self.total.setStyleSheet("font-size:15pt;font-weight:bold;color:#234b2b"); root.addWidget(self.total)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(self.save); buttons.rejected.connect(self.reject); root.addWidget(buttons)
-        editable=self.status in ("draft","confirmed","assembled")
+        editable=self.status in ("draft","confirmed","assembled"); self.editable=editable
         for w in (self.customer,self.address,self.manager,self.delivery,self.dtype,self.discount_value,self.comment,self.internal):w.setEnabled(editable)
-        add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(editable)
+        add.setEnabled(editable); remove.setEnabled(editable); buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(True)  # после отгрузки сохраняются только источник и контакт
         self.refresh_items()
     def populate_customer_addresses(self, _index, initial_address=None):
         current = initial_address if initial_address is not None else ""
@@ -118,11 +124,14 @@ class OrderEditor(QDialog):
         except Exception as exc:QMessageBox.warning(self,"Ошибка",str(exc))
     def save(self):
         try:
+            if not self.editable:
+                self.service.set_source(self.order_id,self.source.currentText(),self.contact.text()); self.accept(); return
             cid=self.customer.currentData(); c=next((x for x in self.customers if x["id"]==cid),None)
             snapshot={"full_name":c["full_name"],"phone":c["phone"],"email":c["email"],"inn":c["inn"]} if c else {}
             self.service.update_header(self.order_id,cid,snapshot,self.address.currentText().strip(),self.comment.text().strip(),
                 self.internal.text().strip(),self.manager.text().strip(),to_kopecks(self.delivery.value()),
-                self.dtype.currentData(),self.discount_value.value())
+                self.dtype.currentData(),self.discount_value.value(),
+                source=self.source.currentText(),contact=self.contact.text().strip())
             self.accept()
         except Exception as exc:QMessageBox.warning(self,"Ошибка сохранения",str(exc))
 
@@ -136,7 +145,7 @@ class OrdersPage(QWidget):
         self.filter.currentIndexChanged.connect(self.refresh); bar.addWidget(self.filter)
         for label,slot in [("＋ Новый заказ",self.create_order),("Открыть / изменить",self.edit_order),("Действие со статусом",self.transition),("Предпросмотр",self.preview_order),("Печать",self.print_order),("Сохранить PDF",self.export_pdf),("Все заказы",self.clear_customer_filter)]:b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         root.addLayout(bar)
-        self.model=RecordsModel([("number","Номер"),("created_at","Создан"),("customer_name","Покупатель"),("status_label","Статус"),("payment_status","Оплата"),("total_label","Итого")])
+        self.model=RecordsModel([("number","Номер"),("created_at","Создан"),("customer_name","Покупатель"),("source","Источник"),("status_label","Статус"),("payment_status","Оплата"),("total_label","Итого")])
         self.table=QTableView(); self.table.setModel(self.model); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.horizontalHeader().setMinimumSectionSize(70); root.addWidget(self.table,1); self.refresh()
     def selected(self):
         idx=self.table.currentIndex(); return self.model.rows[idx.row()] if idx.isValid() and idx.row()<len(self.model.rows) else None
