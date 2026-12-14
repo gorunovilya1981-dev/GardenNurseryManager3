@@ -77,6 +77,17 @@ def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE moves SET price_kop=CAST(ROUND(COALESCE(price,0)*100) AS INTEGER)")
 
 
+def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
+    """Добавляет статус позиции, таблицу растений и источник заказа."""
+    _add_column(conn, "plants", "status", "TEXT NOT NULL DEFAULT 'уточнить'")
+    _add_column(conn, "plants", "species_id", "INTEGER NULL REFERENCES species(id)")
+    conn.execute("CREATE TABLE IF NOT EXISTS species (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, category TEXT)")
+    _add_column(conn, "orders", "source", "TEXT NOT NULL DEFAULT 'Не указан'")
+    _add_column(conn, "orders", "contact", "TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_source ON orders(source)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_plants_species ON plants(species_id)")
+
+
 def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     """Обновляет схему последовательно, сохраняя исходные данные."""
     path = Path(db_path)
@@ -93,6 +104,7 @@ def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
         0: _migrate_0_to_1,
         1: _migrate_1_to_2,
         2: _migrate_2_to_3,
+        3: _migrate_3_to_4,
     }
     try:
         conn.execute("BEGIN IMMEDIATE")
