@@ -1,5 +1,5 @@
 """DDL новой схемы приложения."""
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 NEW_TABLES = (
 """CREATE TABLE IF NOT EXISTS customers (
  id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL, phone_norm TEXT,
