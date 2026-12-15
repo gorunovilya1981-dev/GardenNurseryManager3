@@ -117,6 +117,8 @@ class ContentService:
     def reopen(self, post_id: int) -> None:
         if self._row(post_id)["status"] != "approved":
             raise ValueError("В черновик можно вернуть только утверждённую публикацию")
+        if self.conn.execute("SELECT 1 FROM post_deliveries WHERE post_id=? AND status<>'failed'", (post_id,)).fetchone():
+            raise ValueError("Публикация уже отправлена на площадку: вернуть её в черновик нельзя")
         with self.conn:
             self.conn.execute("UPDATE posts SET status='draft',approved_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?", (post_id,))
 

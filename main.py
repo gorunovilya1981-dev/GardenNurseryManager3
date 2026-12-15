@@ -6,6 +6,7 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel, QStandardItem
 from garden_nursery_manager.db.migrations import migrate
+from garden_nursery_manager.services.secret_store import KeyringSecretStore
 from garden_nursery_manager.ui.pages.content_page import ContentPage
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
@@ -21,6 +22,7 @@ from garden_nursery_manager.services.backup_service import create_backup, restor
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
 for directory_path in (DBDIR,PHOTOS,BACKUPS):directory_path.mkdir(parents=True,exist_ok=True)
+SECRET_STORE=KeyringSecretStore()  # токены площадок: диспетчер учётных данных Windows
 DB=DBDIR/"nursery.sqlite3"
 
 def rub(amount):return f"{float(amount or 0):,.2f} ₽".replace(","," ")
@@ -260,7 +262,7 @@ class Main(QMainWindow):
         self.pages["Главная"]=self.dashboard()
         self.pages["Каталог растений"]=self.catalog()
         for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
-        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Контент"]=ContentPage(self.db.c,PHOTOS);self.pages["Покупатели"].orders_requested.connect(self.open_customer_orders);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
+        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Контент"]=ContentPage(self.db.c,PHOTOS,secrets=SECRET_STORE);self.pages["Покупатели"].orders_requested.connect(self.open_customer_orders);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
     @staticmethod
