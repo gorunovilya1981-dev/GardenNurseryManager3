@@ -28,3 +28,8 @@ PLATFORMS = {"vk": "VK", "telegram": "Telegram", "max": "Max"}
 DELIVERY_STATUSES = {"sending": "Отправляется", "published": "Опубликовано", "failed": "Ошибка", "unknown": "Результат неизвестен"}
 DEFAULT_VK_GROUP_ID = "163525039"
 DEFAULT_VK_API_BASE = "https://api.vk.com/method"
+
+DEFAULT_TELEGRAM_API_BASE = "https://api.telegram.org"
+TELEGRAM_CAPTION_LIMIT = 1024
+TELEGRAM_TEXT_LIMIT = 4096
+TELEGRAM_MAX_PHOTOS = 10

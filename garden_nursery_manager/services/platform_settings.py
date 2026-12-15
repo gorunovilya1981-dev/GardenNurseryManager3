@@ -28,3 +28,42 @@ def save_vk_settings(conn: sqlite3.Connection, group_id: str, api_base: str = ""
 
 def vk_token(secrets: SecretStore) -> str | None:
     return (secrets.get(VK_TOKEN) or "").strip() or None
+
+TELEGRAM_TOKEN = "telegram_token"
+_CHAT = re.compile(r"@?[A-Za-z][A-Za-z0-9_]{3,31}|-?\d{5,}")
+
+
+def normalize_chat(chat: str) -> str:
+    """@имя или числовой номер канала; имя без «@» дополняется."""
+    chat = (chat or "").strip()
+    if chat.startswith(("https://t.me/", "http://t.me/")):
+        chat = chat.rsplit("/", 1)[-1]
+    if not _CHAT.fullmatch(chat):
+        raise ValueError("Канал укажите как @имя_канала или числовой номер (например -1001234567890)")
+    return chat if chat.lstrip("-").isdigit() or chat.startswith("@") else "@" + chat
+
+
+def load_telegram_settings(conn: sqlite3.Connection) -> dict:
+    from ..domain import DEFAULT_TELEGRAM_API_BASE
+    service = SettingsService(conn)
+    return {"chat": (service.get("telegram_chat", "") or "").strip(),
+            "api_base": (service.get("telegram_api_base", "") or "").strip() or DEFAULT_TELEGRAM_API_BASE,
+            "proxy": (service.get("telegram_proxy", "") or "").strip()}
+
+
+def save_telegram_settings(conn: sqlite3.Connection, chat: str, api_base: str = "", proxy: str = "") -> None:
+    chat = normalize_chat(chat)
+    api_base = (api_base or "").strip().rstrip("/")
+    if api_base and not api_base.startswith("https://"):
+        raise ValueError("Адрес API должен начинаться с https://")
+    proxy = (proxy or "").strip()
+    if proxy and not proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
+        raise ValueError("Прокси укажите как http://хост:порт или socks5://хост:порт")
+    service = SettingsService(conn)
+    service.set("telegram_chat", chat)
+    service.set("telegram_api_base", api_base)
+    service.set("telegram_proxy", proxy)
+
+
+def telegram_token(secrets: SecretStore) -> str | None:
+    return (secrets.get(TELEGRAM_TOKEN) or "").strip() or None
