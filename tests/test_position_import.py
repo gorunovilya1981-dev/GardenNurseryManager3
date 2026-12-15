@@ -27,7 +27,7 @@ def test_import_adds_positions_species_and_exact_prices(tmp_path):
         [None, None, None, None, None, None, None],
     ])
     result = import_positions(conn, path)
-    assert result == {"added": 3, "skipped": 0, "no_price": 1, "errors": []}
+    assert result == {"added": 3, "skipped": 0, "no_price": 1, "errors": [], "priority": 0}
     assert conn.execute("SELECT COUNT(*) FROM species").fetchone()[0] == 2
     row = conn.execute("SELECT * FROM plants WHERE name='Мята Дайкири'").fetchone()
     assert (row["pot"], row["price"], row["price_kop"], row["qty"], row["status"]) == ("р9", 650.5, 65050, 0, "уточнить")
@@ -93,4 +93,20 @@ def test_duplicate_rows_inside_file_are_added_once(tmp_path):
     row = [1, "Пион Lemon Chiffon (США)", "Пион Lemon Chiffon", "Пион", "корень 3–5 почек", 3000, "уточнить"]
     result = import_positions(conn, workbook(tmp_path / "p.xlsx", [row, [2, *row[1:]]]))
     assert (result["added"], result["skipped"]) == (1, 1)
+    conn.close()
+
+
+def test_priority_column_marks_species_for_passport_even_for_existing_cards(tmp_path):
+    conn = database(tmp_path)
+    header = HEADER + ["Паспорт (приоритет)"]
+    rows = [[1, "Мята Мама", "Мята Мама", "Мята", "р9", 550, "уточнить", "да"],
+            [2, "Мята Аврора", "Мята Аврора", "Мята", "р9", 650, "уточнить", ""]]
+    first = import_positions(conn, workbook(tmp_path / "a.xlsx", rows, header=header))
+    assert first["priority"] == 1
+    flags = dict(conn.execute("SELECT name, passport_priority FROM species").fetchall())
+    assert flags == {"Мята Мама": 1, "Мята Аврора": 0}
+    rows[1][7] = "да"  # повторный импорт: карточки уже есть, но приоритет проставляется
+    again = import_positions(conn, workbook(tmp_path / "b.xlsx", rows, header=header))
+    assert (again["added"], again["skipped"], again["priority"]) == (0, 2, 1)
+    assert conn.execute("SELECT SUM(passport_priority) FROM species").fetchone()[0] == 2
     conn.close()

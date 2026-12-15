@@ -6,6 +6,7 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel, QStandardItem
 from garden_nursery_manager.db.migrations import migrate
+from garden_nursery_manager.ui.pages.content_page import ContentPage
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
@@ -251,7 +252,7 @@ class Main(QMainWindow):
         side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
         brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
         self.stack=QStackedWidget();self.pages={};self.navButtons=[];self.ops={}
-        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Отчёты","Резервные копии","Настройки"]
+        titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Контент","Отчёты","Резервные копии","Настройки"]
         for t in titles:
             b=QPushButton("   "+t);b.setObjectName("nav");b.setCheckable(True);b.clicked.connect(lambda _,name=t:self.navigate(name));sl.addWidget(b);self.navButtons.append(b)
         sl.addStretch();sl.addWidget(QLabel("Ваш помощник в питомнике",alignment=Qt.AlignmentFlag.AlignCenter))
@@ -259,7 +260,7 @@ class Main(QMainWindow):
         self.pages["Главная"]=self.dashboard()
         self.pages["Каталог растений"]=self.catalog()
         for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
-        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Покупатели"].orders_requested.connect(self.open_customer_orders);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
+        self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Контент"]=ContentPage(self.db.c,PHOTOS);self.pages["Покупатели"].orders_requested.connect(self.open_customer_orders);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
     @staticmethod
@@ -454,6 +455,7 @@ class Main(QMainWindow):
         self.rows(self.st,plants,lambda plant_row:[plant_row["name"],plant_row["category"],plant_row["pot"],plant_row["qty"],rub(plant_row["cost"]),rub((plant_row["qty"] or 0)*(plant_row["cost"] or 0))])
         self.fill_rows(self.sources_table,sources_report(self.db.c,datetime.now().year))
         self.pages["Заказы"].refresh()
+        self.pages["Контент"].refresh()
         hist=self.db.history()
         self.rows(self.latest,hist[:8],lambda move_row:[(move_row["created"] or "")[-8:],KINDS.get(move_row["kind"],move_row["kind"]),move_row["name"] or "—",rub(move_row["qty"]*(move_row["price"] if move_row["kind"]=="SALE" else move_row["cost"]))])
         self.rows(self.hist,hist,lambda move_row:[move_row["created"],move_row["name"] or "—",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],rub(move_row["cost"]),rub(move_row["price"]),move_row["note"]])

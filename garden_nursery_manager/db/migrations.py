@@ -88,6 +88,29 @@ def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_plants_species ON plants(species_id)")
 
 
+def _migrate_4_to_5(conn: sqlite3.Connection) -> None:
+    """Добавляет паспорта сортов и таблицы публикаций (черновиков) для раздела «Контент»."""
+    for column, declaration in (
+        ("aroma_taste", "TEXT"), ("usage", "TEXT"), ("height", "TEXT"), ("hardiness", "TEXT"),
+        ("origin", "TEXT"), ("care", "TEXT"), ("passport_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ("passport_priority", "INTEGER NOT NULL DEFAULT 0"), ("passport_updated_at", "TEXT"),
+    ):
+        _add_column(conn, "species", column, declaration)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('sales','useful','personal')), "
+        "status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','approved','archived')), plan_date TEXT, "
+        "topic TEXT, body TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, approved_at TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS post_plants (post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE, "
+        "plant_id INTEGER NOT NULL REFERENCES plants(id) ON DELETE CASCADE, PRIMARY KEY (post_id, plant_id))")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS post_photos (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE, "
+        "path TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_posts_plan_date ON posts(plan_date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status)")
+
+
 def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     """Обновляет схему последовательно, сохраняя исходные данные."""
     path = Path(db_path)
@@ -105,6 +128,7 @@ def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
         1: _migrate_1_to_2,
         2: _migrate_2_to_3,
         3: _migrate_3_to_4,
+        4: _migrate_4_to_5,
     }
     try:
         conn.execute("BEGIN IMMEDIATE")

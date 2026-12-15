@@ -19,7 +19,7 @@ def test_migration_v4_adds_status_species_and_order_source_keeping_data(tmp_path
     )
     conn.commit()
     migrate(conn, path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
     assert {"status", "species_id"} <= _columns(conn, "plants")
     assert {"source", "contact"} <= _columns(conn, "orders")
     assert "species" in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
