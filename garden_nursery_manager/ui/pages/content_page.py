@@ -7,17 +7,19 @@ from PySide6.QtCore import Qt, QDate, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QInputDialog, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTableView, QTabWidget, QVBoxLayout, QWidget)
+    QInputDialog, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QTableView, QTabWidget, QVBoxLayout, QWidget)
 from ...domain import DELIVERY_STATUSES, MAX_POST_PHOTOS, PASSPORT_FIELDS, PLATFORMS, POST_KINDS, POST_STATUSES
 from ...services.calendar_service import week_overview, week_start
 from ...services.content_service import ContentService
 from ...services.content_settings import load_content_settings, save_content_settings
 from ...services.delivery_service import DeliveryService
 from ...services.passport_service import get_passport, list_species, save_passport, set_priority
-from ...services.platform_settings import VK_TOKEN, load_vk_settings, save_vk_settings, vk_token
+from ...services.platform_settings import (TELEGRAM_TOKEN, VK_TOKEN, load_telegram_settings, load_vk_settings, save_telegram_settings,
+    save_vk_settings, telegram_token, vk_token)
 from ...services.prompt_builder import build_prompt
 from ...services.publisher import PublishError
 from ...services.secret_store import KeyringSecretStore, SecretStoreError
+from ...services.telegram_publisher import TelegramPublisher
 from ...services.vk_publisher import VkPublisher
 from ..widgets.table_model import RecordsModel
 
@@ -286,6 +288,91 @@ class VkSettingsDialog(QDialog):
         self.refresh_state()
 
 
+class TelegramSettingsDialog(QDialog):
+    """Канал Telegram, токен бота и необязательные прокси или зеркало API."""
+    def __init__(self, conn, secrets, parent=None):
+        super().__init__(parent)
+        self.conn, self.secrets = conn, secrets
+        self.setWindowTitle("Настройки Telegram")
+        self.resize(640, 520)
+        current = load_telegram_settings(conn)
+        root = QVBoxLayout(self)
+        help_text = QLabel(
+            "Создайте бота у @BotFather и добавьте его в канал администратором с правом публикации сообщений. "
+            "Токен бота хранится в диспетчере учётных данных Windows, не в базе и не в резервных копиях. "
+            "Если Telegram у вас работает только через VPN, включите его перед отправкой или укажите прокси либо зеркало API. "
+            "Telegram не защищает от повторной отправки, поэтому при обрыве связи результат помечается неизвестным: проверьте канал.")
+        help_text.setWordWrap(True)
+        help_text.setStyleSheet("color:#68776a")
+        root.addWidget(help_text)
+        form = QFormLayout()
+        root.addLayout(form)
+        self.chat = QLineEdit(current["chat"])
+        self.chat.setPlaceholderText("@имя_канала или -100…")
+        self.api_base = QLineEdit(current["api_base"])
+        self.proxy = QLineEdit(current["proxy"])
+        self.proxy.setPlaceholderText("необязательно: http://хост:порт или socks5://хост:порт")
+        self.token = QLineEdit()
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_state = QLabel()
+        form.addRow("Канал", self.chat)
+        form.addRow("Адрес API", self.api_base)
+        form.addRow("Прокси", self.proxy)
+        form.addRow("Токен бота", self.token)
+        form.addRow("", self.token_state)
+        self.refresh_state()
+        row = QHBoxLayout()
+        for text, slot, secondary in (("Проверить", self.check, False), ("Сохранить", self.save, False),
+                                      ("Удалить токен", self.delete_token, True), ("Закрыть", self.reject, True)):
+            button = QPushButton(text)
+            if secondary:
+                button.setObjectName("secondary")
+            button.clicked.connect(lambda _=False, s=slot: s())
+            row.addWidget(button)
+        row.addStretch()
+        root.addLayout(row)
+
+    def refresh_state(self):
+        try:
+            stored = telegram_token(self.secrets)
+        except SecretStoreError as exc:
+            self.token_state.setText(str(exc))
+            return
+        self.token_state.setText("Токен сохранён. Поле ниже оставьте пустым, чтобы не менять." if stored else "Токен не задан: автоматическая публикация недоступна.")
+
+    def check(self):
+        try:
+            token = self.token.text().strip() or telegram_token(self.secrets)
+            if not token:
+                QMessageBox.warning(self, "Проверка", "Сначала введите токен бота")
+                return
+            info = TelegramPublisher(token, self.chat.text(), api_base=self.api_base.text().strip() or load_telegram_settings(self.conn)["api_base"],
+                                     proxy=self.proxy.text().strip()).check()
+        except (ValueError, PublishError, SecretStoreError) as exc:
+            QMessageBox.warning(self, "Проверка не пройдена", str(exc))
+            return
+        QMessageBox.information(self, "Бот работает", f"Бот: @{info['bot']}\nКанал: {info['chat']}\nБот может публиковать сообщения.")
+
+    def save(self):
+        try:
+            save_telegram_settings(self.conn, self.chat.text(), self.api_base.text(), self.proxy.text())
+            if self.token.text().strip():
+                self.secrets.set(TELEGRAM_TOKEN, self.token.text().strip())
+        except (ValueError, SecretStoreError) as exc:
+            QMessageBox.warning(self, "Не сохранено", str(exc))
+            return
+        self.token.clear()
+        self.accept()
+
+    def delete_token(self):
+        try:
+            self.secrets.delete(TELEGRAM_TOKEN)
+        except SecretStoreError as exc:
+            QMessageBox.warning(self, "Токен не удалён", str(exc))
+            return
+        self.refresh_state()
+
+
 class ContentPage(QWidget):
     """Черновики → «Копировать запрос» → вставка ответа → утверждение; календарь недели; паспорта сортов."""
     def __init__(self, conn: sqlite3.Connection, photos_dir, parent=None, secrets=None):
@@ -421,9 +508,12 @@ class ContentPage(QWidget):
             button.clicked.connect(lambda _=False, s=slot: s())
             self.delivery_buttons[key] = button
             line.addWidget(button)
-        settings_button = QPushButton("Настройки VK…")
+        settings_button = QPushButton("Настройки площадок")
         settings_button.setObjectName("secondary")
-        settings_button.clicked.connect(self.open_vk_settings)
+        menu = QMenu(settings_button)
+        menu.addAction("VK…", self.open_vk_settings)
+        menu.addAction("Telegram…", self.open_telegram_settings)
+        settings_button.setMenu(menu)
         line.addWidget(settings_button)
         line.addStretch()
         form.addLayout(line)
@@ -741,7 +831,7 @@ class ContentPage(QWidget):
 
     # ---------- отправка на площадки ----------
     def _delivery_service(self) -> DeliveryService:
-        """Площадки с настроенным API: сейчас VK при наличии токена; остальные работают в ручном режиме."""
+        """Площадки с настроенным API: VK и Telegram при наличии токена; остальные работают в ручном режиме."""
         publishers = {}
         try:
             token = vk_token(self.secrets)
@@ -751,6 +841,16 @@ class ContentPage(QWidget):
             settings = load_vk_settings(self.conn)
             try:
                 publishers["vk"] = VkPublisher(token, settings["group_id"], api_base=settings["api_base"])
+            except ValueError:
+                pass
+        try:
+            bot_token = telegram_token(self.secrets)
+        except SecretStoreError:
+            bot_token = None
+        telegram = load_telegram_settings(self.conn)
+        if bot_token and telegram["chat"]:
+            try:
+                publishers["telegram"] = TelegramPublisher(bot_token, telegram["chat"], api_base=telegram["api_base"], proxy=telegram["proxy"])
             except ValueError:
                 pass
         return DeliveryService(self.conn, publishers)
@@ -792,7 +892,8 @@ class ContentPage(QWidget):
         row = self._selected_platform()
         if row is None or self.delivery_post_id is None:
             return
-        if not row["api_available"]:
+        service = self._delivery_service()  # настройки читаются заново: таблица могла устареть
+        if row["platform"] not in service.publishers:
             QMessageBox.warning(self, "Площадка", f"Для площадки {row['platform_label']} автоматическая публикация не настроена. "
                                 "Используйте «Подготовить вручную» и «Отметить опубликованным…».")
             return
@@ -805,7 +906,7 @@ class ContentPage(QWidget):
                 return
             confirm_unknown = True
         try:
-            delivery = self._delivery_service().publish(self.delivery_post_id, row["platform"], confirm_unknown)
+            delivery = service.publish(self.delivery_post_id, row["platform"], confirm_unknown)
         except ValueError as exc:
             QMessageBox.warning(self, "Не отправлено", str(exc))
         else:
@@ -819,7 +920,7 @@ class ContentPage(QWidget):
         service = self._delivery_service()
         if not service.publishers:
             QMessageBox.warning(self, "Публикация", "Автоматическая публикация не настроена ни для одной площадки. "
-                                "Откройте «Настройки VK…» или публикуйте вручную.")
+                                "Откройте «Настройки площадок» или публикуйте вручную.")
             return
         names = ", ".join(PLATFORMS[p] for p in service.publishers)
         if QMessageBox.question(self, "Публикация", f"Опубликовать на площадках: {names}? Отменить отправку из приложения нельзя.") != QMessageBox.StandardButton.Yes:
@@ -846,6 +947,8 @@ class ContentPage(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
         if row["platform"] == "vk":
             QDesktopServices.openUrl(QUrl(f"https://vk.ru/club{load_vk_settings(self.conn)['group_id']}"))
+        elif row["platform"] == "telegram" and load_telegram_settings(self.conn)["chat"].startswith("@"):
+            QDesktopServices.openUrl(QUrl(f"https://t.me/{load_telegram_settings(self.conn)['chat'][1:]}"))
         files = "\n".join(Path(p).name for p in post["photos"]) or "без фото"
         QMessageBox.information(self, "Подготовлено", f"Текст скопирован в буфер обмена. Фото лежат в папке {folder}:\n{files}\n\n"
                                 "Опубликуйте запись на площадке, затем нажмите «Отметить опубликованным…».")
@@ -867,6 +970,10 @@ class ContentPage(QWidget):
 
     def open_vk_settings(self):
         VkSettingsDialog(self.conn, self.secrets, self).exec()
+        self.refresh_deliveries()
+
+    def open_telegram_settings(self):
+        TelegramSettingsDialog(self.conn, self.secrets, self).exec()
         self.refresh_deliveries()
 
     # ---------- календарь и настройки ----------
