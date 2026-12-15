@@ -111,6 +111,18 @@ def _migrate_4_to_5(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status)")
 
 
+def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
+    """Добавляет учёт отправки публикаций на площадки (по одной записи на публикацию и площадку)."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS post_deliveries (id INTEGER PRIMARY KEY, "
+        "post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE, platform TEXT NOT NULL, "
+        "status TEXT NOT NULL CHECK(status IN ('sending','published','failed','unknown')), "
+        "mode TEXT NOT NULL CHECK(mode IN ('api','manual')), guid TEXT NOT NULL, external_id TEXT, url TEXT, error TEXT, "
+        "attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, published_at TEXT, UNIQUE(post_id, platform))")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_deliveries_status ON post_deliveries(status)")
+
+
 def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     """Обновляет схему последовательно, сохраняя исходные данные."""
     path = Path(db_path)
@@ -129,6 +141,7 @@ def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
         2: _migrate_2_to_3,
         3: _migrate_3_to_4,
         4: _migrate_4_to_5,
+        5: _migrate_5_to_6,
     }
     try:
         conn.execute("BEGIN IMMEDIATE")

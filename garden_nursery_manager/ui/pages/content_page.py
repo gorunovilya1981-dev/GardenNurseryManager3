@@ -3,16 +3,22 @@ import shutil
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTableView, QTabWidget, QVBoxLayout, QWidget)
-from ...domain import MAX_POST_PHOTOS, PASSPORT_FIELDS, POST_KINDS, POST_STATUSES
+    QInputDialog, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTableView, QTabWidget, QVBoxLayout, QWidget)
+from ...domain import DELIVERY_STATUSES, MAX_POST_PHOTOS, PASSPORT_FIELDS, PLATFORMS, POST_KINDS, POST_STATUSES
 from ...services.calendar_service import week_overview, week_start
 from ...services.content_service import ContentService
 from ...services.content_settings import load_content_settings, save_content_settings
+from ...services.delivery_service import DeliveryService
 from ...services.passport_service import get_passport, list_species, save_passport, set_priority
+from ...services.platform_settings import VK_TOKEN, load_vk_settings, save_vk_settings, vk_token
 from ...services.prompt_builder import build_prompt
+from ...services.publisher import PublishError
+from ...services.secret_store import KeyringSecretStore, SecretStoreError
+from ...services.vk_publisher import VkPublisher
 from ..widgets.table_model import RecordsModel
 
 DAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
@@ -195,11 +201,99 @@ class TextSettingsDialog(QDialog):
         self.accept()
 
 
+class VkSettingsDialog(QDialog):
+    """Сообщество VK и токен администратора для автоматической публикации."""
+    def __init__(self, conn, secrets, parent=None):
+        super().__init__(parent)
+        self.conn, self.secrets = conn, secrets
+        self.setWindowTitle("Настройки VK")
+        self.resize(620, 480)
+        current = load_vk_settings(conn)
+        root = QVBoxLayout(self)
+        help_text = QLabel(
+            "Публиковать на стену сообщества через API можно только токеном пользователя-администратора с правами wall и photos "
+            "(токен самого сообщества VK для этого не принимает). Токен хранится в диспетчере учётных данных Windows, "
+            "не в базе и не в резервных копиях; относитесь к нему как к паролю. "
+            "Если токен получить не удаётся, используйте ручной режим: кнопки «Подготовить вручную» и «Отметить опубликованным…».")
+        help_text.setWordWrap(True)
+        help_text.setStyleSheet("color:#68776a")
+        root.addWidget(help_text)
+        form = QFormLayout()
+        root.addLayout(form)
+        self.group = QLineEdit(current["group_id"])
+        self.api_base = QLineEdit(current["api_base"])
+        self.token = QLineEdit()
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_state = QLabel()
+        form.addRow("Номер сообщества", self.group)
+        form.addRow("Адрес API", self.api_base)
+        form.addRow("Токен", self.token)
+        form.addRow("", self.token_state)
+        self.refresh_state()
+        row = QHBoxLayout()
+        for text, slot, secondary in (("Проверить", self.check, False), ("Сохранить", self.save, False),
+                                      ("Удалить токен", self.delete_token, True), ("Закрыть", self.reject, True)):
+            button = QPushButton(text)
+            if secondary:
+                button.setObjectName("secondary")
+            button.clicked.connect(lambda _=False, s=slot: s())
+            row.addWidget(button)
+        row.addStretch()
+        root.addLayout(row)
+
+    def refresh_state(self):
+        try:
+            stored = vk_token(self.secrets)
+        except SecretStoreError as exc:
+            self.token_state.setText(str(exc))
+            return
+        self.token_state.setText("Токен сохранён. Поле ниже оставьте пустым, чтобы не менять." if stored else "Токен не задан: автоматическая публикация недоступна.")
+
+    def _token(self):
+        entered = self.token.text().strip()
+        return entered or vk_token(self.secrets)
+
+    def check(self):
+        try:
+            token = self._token()
+            if not token:
+                QMessageBox.warning(self, "Проверка", "Сначала введите токен")
+                return
+            info = VkPublisher(token, self.group.text(), api_base=self.api_base.text().strip() or load_vk_settings(self.conn)["api_base"]).check()
+        except (ValueError, PublishError, SecretStoreError) as exc:
+            QMessageBox.warning(self, "Проверка не пройдена", str(exc))
+            return
+        QMessageBox.information(self, "Токен работает", f"Пользователь: {info['user']}\nСообщество: {info['group']}\nЗагрузка фото доступна. "
+                                "Права на публикацию записи проверяются первой публикацией.")
+
+    def save(self):
+        try:
+            save_vk_settings(self.conn, self.group.text(), self.api_base.text())
+            if self.token.text().strip():
+                self.secrets.set(VK_TOKEN, self.token.text().strip())
+        except (ValueError, SecretStoreError) as exc:
+            QMessageBox.warning(self, "Не сохранено", str(exc))
+            return
+        self.token.clear()
+        self.accept()
+
+    def delete_token(self):
+        try:
+            self.secrets.delete(VK_TOKEN)
+        except SecretStoreError as exc:
+            QMessageBox.warning(self, "Токен не удалён", str(exc))
+            return
+        self.refresh_state()
+
+
 class ContentPage(QWidget):
     """Черновики → «Копировать запрос» → вставка ответа → утверждение; календарь недели; паспорта сортов."""
-    def __init__(self, conn: sqlite3.Connection, photos_dir, parent=None):
+    def __init__(self, conn: sqlite3.Connection, photos_dir, parent=None, secrets=None):
         super().__init__(parent)
         self.conn, self.photos_dir = conn, Path(photos_dir)
+        self.secrets = secrets or KeyringSecretStore()
+        self.delivery_post_id = None
+        DeliveryService(conn).recover_interrupted()
         self.content = ContentService(conn)
         self.week_day = date.today()
         self.current_id = None
@@ -307,6 +401,32 @@ class ContentPage(QWidget):
                 line.addWidget(button)
             line.addStretch()
             form.addLayout(line)
+        title_row = QLabel("Отправка на площадки (для утверждённой публикации)")
+        title_row.setStyleSheet("font-weight:bold;color:#234b2b")
+        form.addWidget(title_row)
+        self.deliveries_model = RecordsModel([("platform_label", "Площадка"), ("mode_label", "Режим"), ("status_label", "Статус"), ("detail", "Ссылка / ошибка")])
+        self.deliveries_table = _table(self.deliveries_model)
+        self.deliveries_table.setMaximumHeight(134)
+        self.deliveries_table.setColumnWidth(0, 100)
+        self.deliveries_table.setColumnWidth(1, 110)
+        self.deliveries_table.setColumnWidth(2, 150)
+        form.addWidget(self.deliveries_table)
+        self.delivery_buttons = {}
+        line = QHBoxLayout()
+        for key, label, slot in (("publish", "Опубликовать", self.publish_selected), ("all", "Везде", self.publish_everywhere),
+                                 ("manual", "Вручную: подготовить", self.prepare_manual), ("mark", "Вручную: отметить…", self.mark_published)):
+            button = QPushButton(label)
+            if key in ("manual", "mark"):
+                button.setObjectName("secondary")
+            button.clicked.connect(lambda _=False, s=slot: s())
+            self.delivery_buttons[key] = button
+            line.addWidget(button)
+        settings_button = QPushButton("Настройки VK…")
+        settings_button.setObjectName("secondary")
+        settings_button.clicked.connect(self.open_vk_settings)
+        line.addWidget(settings_button)
+        line.addStretch()
+        form.addLayout(line)
         layout.addWidget(self.editor, 3)
         self.set_editor_state(None)
         return page
@@ -374,10 +494,16 @@ class ContentPage(QWidget):
 
     def refresh_posts(self, *_):
         rows = self.content.list_posts(status=self.status_filter.currentData())
+        sent_to: dict[int, list[str]] = {}
+        for item in self.conn.execute("SELECT post_id,platform FROM post_deliveries WHERE status='published' ORDER BY id"):
+            sent_to.setdefault(item["post_id"], []).append(PLATFORMS.get(item["platform"], item["platform"]))
         for row in rows:
             row["date_label"] = _ru_date(row["plan_date"])
             row["kind_label"] = POST_KINDS[row["kind"]]
             row["status_label"] = POST_STATUSES[row["status"]]
+            sent = sent_to.get(row["id"])
+            if sent:
+                row["status_label"] += " • " + ", ".join(sent)
             row["preview"] = (row["body"] or "").replace("\n", " ")[:70]
         self.posts_model.set_rows(rows)
         index = next((i for i, row in enumerate(rows) if row["id"] == self.current_id), None)
@@ -425,6 +551,7 @@ class ContentPage(QWidget):
     def set_editor_state(self, post):
         """Включает поля по состоянию публикации: править можно только черновик."""
         has, draft = post is not None, bool(post) and post["status"] == "draft"
+        self.set_delivery_state(post["id"] if has and post["status"] == "approved" else None)
         for widget in (self.date_edit, self.no_date, self.topic, self.plants_button, self.photos_add, self.photos_remove):
             widget.setEnabled(draft)
         self.body.setReadOnly(not draft)
@@ -611,6 +738,136 @@ class ContentPage(QWidget):
     def delete(self):
         if self.current_id and QMessageBox.question(self, "Удаление", "Удалить черновик без возможности восстановления?") == QMessageBox.StandardButton.Yes:
             self._transition(self.content.delete_draft)
+
+    # ---------- отправка на площадки ----------
+    def _delivery_service(self) -> DeliveryService:
+        """Площадки с настроенным API: сейчас VK при наличии токена; остальные работают в ручном режиме."""
+        publishers = {}
+        try:
+            token = vk_token(self.secrets)
+        except SecretStoreError:
+            token = None
+        if token:
+            settings = load_vk_settings(self.conn)
+            try:
+                publishers["vk"] = VkPublisher(token, settings["group_id"], api_base=settings["api_base"])
+            except ValueError:
+                pass
+        return DeliveryService(self.conn, publishers)
+
+    def set_delivery_state(self, post_id):
+        self.delivery_post_id = post_id
+        for button in self.delivery_buttons.values():
+            button.setEnabled(post_id is not None)
+        self.refresh_deliveries()
+
+    def refresh_deliveries(self):
+        if self.delivery_post_id is None:
+            self.deliveries_model.set_rows([])
+            return
+        rows = []
+        for item in self._delivery_service().list(self.delivery_post_id):
+            item["platform_label"] = PLATFORMS[item["platform"]]
+            item["mode_label"] = {"api": "автоматически", "manual": "вручную"}.get(item["mode"]) or ("автоматически" if item["api_available"] else "вручную")
+            item["status_label"] = DELIVERY_STATUSES.get(item["status"], "не отправлено")
+            item["detail"] = item["url"] or item["error"] or ""
+            rows.append(item)
+        self.deliveries_model.set_rows(rows)
+
+    def _selected_platform(self):
+        row = _selected(self.deliveries_table, self.deliveries_model)
+        if row is None:
+            QMessageBox.warning(self, "Площадка", "Выберите площадку в таблице отправки")
+            return None
+        return row
+
+    def _report(self, delivery):
+        label = PLATFORMS[delivery["platform"]]
+        if delivery["status"] == "published":
+            QMessageBox.information(self, "Опубликовано", f"{label}: опубликовано.\n{delivery['url'] or ''}".strip())
+        else:
+            QMessageBox.warning(self, "Не опубликовано", f"{label}: {DELIVERY_STATUSES[delivery['status']].lower()}.\n{delivery['error'] or ''}")
+
+    def publish_selected(self):
+        row = self._selected_platform()
+        if row is None or self.delivery_post_id is None:
+            return
+        if not row["api_available"]:
+            QMessageBox.warning(self, "Площадка", f"Для площадки {row['platform_label']} автоматическая публикация не настроена. "
+                                "Используйте «Подготовить вручную» и «Отметить опубликованным…».")
+            return
+        if QMessageBox.question(self, "Публикация", f"Опубликовать в {row['platform_label']}? Отменить отправку из приложения нельзя.") != QMessageBox.StandardButton.Yes:
+            return
+        confirm_unknown = False
+        if row["status"] == "unknown":
+            if QMessageBox.question(self, "Результат неизвестен", "Прошлая отправка могла дойти. Повторная отправка защищена от дубля, "
+                                    "но лучше сначала проверить площадку. Отправить повторно?") != QMessageBox.StandardButton.Yes:
+                return
+            confirm_unknown = True
+        try:
+            delivery = self._delivery_service().publish(self.delivery_post_id, row["platform"], confirm_unknown)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Не отправлено", str(exc))
+        else:
+            self._report(delivery)
+        self.refresh_deliveries()
+        self.refresh_posts()
+
+    def publish_everywhere(self):
+        if self.delivery_post_id is None:
+            return
+        service = self._delivery_service()
+        if not service.publishers:
+            QMessageBox.warning(self, "Публикация", "Автоматическая публикация не настроена ни для одной площадки. "
+                                "Откройте «Настройки VK…» или публикуйте вручную.")
+            return
+        names = ", ".join(PLATFORMS[p] for p in service.publishers)
+        if QMessageBox.question(self, "Публикация", f"Опубликовать на площадках: {names}? Отменить отправку из приложения нельзя.") != QMessageBox.StandardButton.Yes:
+            return
+        lines = []
+        for platform, result in service.publish_all(self.delivery_post_id).items():
+            label = PLATFORMS[platform]
+            if isinstance(result, dict):
+                lines.append(f"{label}: {DELIVERY_STATUSES[result['status']].lower()}" + (f" — {result['error']}" if result["error"] else f" {result['url'] or ''}"))
+            else:
+                lines.append(f"{label}: {result}")
+        lines.append("Остальные площадки: «Подготовить вручную».")
+        QMessageBox.information(self, "Итог публикации", "\n".join(lines))
+        self.refresh_deliveries()
+        self.refresh_posts()
+
+    def prepare_manual(self):
+        row = self._selected_platform()
+        if row is None or self.delivery_post_id is None:
+            return
+        post = self.content.get(self.delivery_post_id)
+        QApplication.clipboard().setText(post["body"])
+        folder = Path(post["photos"][0]).parent if post["photos"] else self.photos_dir
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        if row["platform"] == "vk":
+            QDesktopServices.openUrl(QUrl(f"https://vk.ru/club{load_vk_settings(self.conn)['group_id']}"))
+        files = "\n".join(Path(p).name for p in post["photos"]) or "без фото"
+        QMessageBox.information(self, "Подготовлено", f"Текст скопирован в буфер обмена. Фото лежат в папке {folder}:\n{files}\n\n"
+                                "Опубликуйте запись на площадке, затем нажмите «Отметить опубликованным…».")
+
+    def mark_published(self):
+        row = self._selected_platform()
+        if row is None or self.delivery_post_id is None:
+            return
+        url, accepted = QInputDialog.getText(self, "Опубликовано вручную", f"Ссылка на запись в {row['platform_label']} (необязательно):")
+        if not accepted:
+            return
+        try:
+            self._delivery_service().mark_manual(self.delivery_post_id, row["platform"], url)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Не отмечено", str(exc))
+            return
+        self.refresh_deliveries()
+        self.refresh_posts()
+
+    def open_vk_settings(self):
+        VkSettingsDialog(self.conn, self.secrets, self).exec()
+        self.refresh_deliveries()
 
     # ---------- календарь и настройки ----------
     def shift_week(self, days: int):

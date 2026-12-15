@@ -34,7 +34,7 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
     assert tuple(
         conn.execute("SELECT id, kind FROM moves").fetchone()
     ) == (4, "SALE")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
     assert "is_archived" in {
         row[1] for row in conn.execute("PRAGMA table_info(plants)")
     }
