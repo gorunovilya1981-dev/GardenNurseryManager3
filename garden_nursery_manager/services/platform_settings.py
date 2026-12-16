@@ -67,3 +67,41 @@ def save_telegram_settings(conn: sqlite3.Connection, chat: str, api_base: str = 
 
 def telegram_token(secrets: SecretStore) -> str | None:
     return (secrets.get(TELEGRAM_TOKEN) or "").strip() or None
+
+MAX_TOKEN = "max_token"
+
+
+def normalize_max_chat(chat: str) -> str:
+    """Числовой номер канала Max (может быть отрицательным)."""
+    chat = (chat or "").strip()
+    if not re.fullmatch(r"-?\d{3,}", chat):
+        raise ValueError("Номер канала Max — это число (например -72012345678901); узнать его можно кнопкой «Найти канал»")
+    return str(int(chat))
+
+
+def load_max_settings(conn: sqlite3.Connection) -> dict:
+    from ..domain import DEFAULT_MAX_API_BASE
+    service = SettingsService(conn)
+    return {"chat_id": (service.get("max_chat_id", "") or "").strip(),
+            "api_base": (service.get("max_api_base", "") or "").strip() or DEFAULT_MAX_API_BASE,
+            "ca_bundle": (service.get("max_ca_bundle", "") or "").strip()}
+
+
+def save_max_settings(conn: sqlite3.Connection, chat_id: str, api_base: str = "", ca_bundle: str = "") -> None:
+    chat_id = normalize_max_chat(chat_id)
+    api_base = (api_base or "").strip().rstrip("/")
+    if api_base and not api_base.startswith("https://"):
+        raise ValueError("Адрес API должен начинаться с https://")
+    ca_bundle = (ca_bundle or "").strip()
+    if ca_bundle:
+        from pathlib import Path
+        if not Path(ca_bundle).is_file():
+            raise ValueError("Файл сертификатов не найден: укажите путь к файлу .pem или оставьте поле пустым")
+    service = SettingsService(conn)
+    service.set("max_chat_id", chat_id)
+    service.set("max_api_base", api_base)
+    service.set("max_ca_bundle", ca_bundle)
+
+
+def max_token(secrets: SecretStore) -> str | None:
+    return (secrets.get(MAX_TOKEN) or "").strip() or None

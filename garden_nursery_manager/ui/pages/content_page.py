@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from PySide6.QtCore import Qt, QDate, QUrl
+from PySide6.QtCore import QObject, QThread, Qt, QDate, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -14,8 +14,9 @@ from ...services.content_service import ContentService
 from ...services.content_settings import load_content_settings, save_content_settings
 from ...services.delivery_service import DeliveryService
 from ...services.passport_service import get_passport, list_species, save_passport, set_priority
-from ...services.platform_settings import (TELEGRAM_TOKEN, VK_TOKEN, load_telegram_settings, load_vk_settings, save_telegram_settings,
-    save_vk_settings, telegram_token, vk_token)
+from ...services.max_publisher import MaxPublisher, find_channel
+from ...services.platform_settings import (MAX_TOKEN, TELEGRAM_TOKEN, VK_TOKEN, load_max_settings, load_telegram_settings, load_vk_settings,
+    max_token, save_max_settings, save_telegram_settings, save_vk_settings, telegram_token, vk_token)
 from ...services.prompt_builder import build_prompt
 from ...services.publisher import PublishError
 from ...services.secret_store import KeyringSecretStore, SecretStoreError
@@ -373,6 +374,185 @@ class TelegramSettingsDialog(QDialog):
         self.refresh_state()
 
 
+class _FinderWorker(QObject):
+    done = Signal(object, str)
+
+    def __init__(self, token, api_base, ca_bundle, seconds):
+        super().__init__()
+        self.args, self.cancel_flag = (token, api_base, ca_bundle, seconds), False
+
+    def run(self):
+        token, api_base, ca_bundle, seconds = self.args
+        try:
+            result = find_channel(token, api_base=api_base, ca_bundle=ca_bundle, seconds=seconds,
+                                  cancelled=lambda: self.cancel_flag, poll=4)
+        except (PublishError, ValueError) as exc:
+            self.done.emit(None, str(exc))
+            return
+        self.done.emit(result, "")
+
+
+class ChannelFinderDialog(QDialog):
+    """Ждёт, пока бота добавят в канал Max: API не отдаёт список каналов, номер приходит только в событии."""
+    def __init__(self, token, api_base, ca_bundle, parent=None, seconds=120):
+        super().__init__(parent)
+        self.setWindowTitle("Поиск канала Max")
+        self.resize(520, 220)
+        self.found, self.error, self.thread = None, "", None
+        root = QVBoxLayout(self)
+        self.label = QLabel(f"Откройте канал в Max и добавьте бота администратором с правом публиковать посты "
+                            f"(если бот уже добавлен, измените его права). Приложение ждёт это событие до {seconds} секунд.")
+        self.label.setWordWrap(True)
+        root.addWidget(self.label)
+        cancel = QPushButton("Отмена")
+        cancel.setObjectName("secondary")
+        cancel.clicked.connect(self.reject)
+        root.addWidget(cancel)
+        self.worker = _FinderWorker(token, api_base, ca_bundle, seconds)
+
+    def start(self):
+        self.thread = QThread(self)
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.worker.done.connect(self._finish)
+        self.thread.start()
+
+    def exec(self):
+        self.start()
+        return super().exec()
+
+    def _finish(self, result, error):
+        self.found, self.error = result, error
+        if self.thread:
+            self.thread.quit()
+        if result:
+            self.accept()
+        else:
+            self.label.setText(error or "Канал не найден за отведённое время: попробуйте ещё раз.")
+
+    def done_searching(self) -> bool:
+        return not (self.thread and self.thread.isRunning())
+
+    def reject(self):
+        self.worker.cancel_flag = True
+        if self.thread:
+            self.thread.quit()
+            self.thread.wait(12000)
+        super().reject()
+
+    def accept(self):
+        if self.thread:
+            self.thread.wait(12000)
+        super().accept()
+
+
+class MaxSettingsDialog(QDialog):
+    """Канал Max, токен бота и необязательный файл сертификатов."""
+    def __init__(self, conn, secrets, parent=None):
+        super().__init__(parent)
+        self.conn, self.secrets = conn, secrets
+        self.setWindowTitle("Настройки Max")
+        self.resize(660, 560)
+        current = load_max_settings(conn)
+        root = QVBoxLayout(self)
+        help_text = QLabel(
+            "Бота для канала создаёт организация, ИП или самозанятый на business.max.ru (проверка занимает до двух суток). "
+            "Добавьте бота администратором канала с правом публиковать посты и вставьте его токен. Токен хранится в диспетчере "
+            "учётных данных Windows. Max использует сертификат Минцифры: он должен быть в доверенных сертификатах Windows, "
+            "либо укажите файл сертификатов (.pem). Номер канала кнопка «Найти канал» определит сама.")
+        help_text.setWordWrap(True)
+        help_text.setStyleSheet("color:#68776a")
+        root.addWidget(help_text)
+        form = QFormLayout()
+        root.addLayout(form)
+        self.chat = QLineEdit(current["chat_id"])
+        self.chat.setPlaceholderText("номер канала, например -72012345678901")
+        self.api_base = QLineEdit(current["api_base"])
+        self.ca_bundle = QLineEdit(current["ca_bundle"])
+        self.ca_bundle.setPlaceholderText("необязательно: путь к файлу .pem")
+        self.token = QLineEdit()
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_state = QLabel()
+        form.addRow("Номер канала", self.chat)
+        form.addRow("Адрес API", self.api_base)
+        form.addRow("Сертификаты", self.ca_bundle)
+        form.addRow("Токен бота", self.token)
+        form.addRow("", self.token_state)
+        self.refresh_state()
+        row = QHBoxLayout()
+        for text, slot, secondary in (("Найти канал…", self.find, False), ("Проверить", self.check, False), ("Сохранить", self.save, False),
+                                      ("Удалить токен", self.delete_token, True), ("Закрыть", self.reject, True)):
+            button = QPushButton(text)
+            if secondary:
+                button.setObjectName("secondary")
+            button.clicked.connect(lambda _=False, s=slot: s())
+            row.addWidget(button)
+        row.addStretch()
+        root.addLayout(row)
+
+    def refresh_state(self):
+        try:
+            stored = max_token(self.secrets)
+        except SecretStoreError as exc:
+            self.token_state.setText(str(exc))
+            return
+        self.token_state.setText("Токен сохранён. Поле ниже оставьте пустым, чтобы не менять." if stored else "Токен не задан: автоматическая публикация недоступна.")
+
+    def _token(self):
+        return self.token.text().strip() or max_token(self.secrets)
+
+    def _api_base(self):
+        return self.api_base.text().strip() or load_max_settings(self.conn)["api_base"]
+
+    def find(self):
+        try:
+            token = self._token()
+        except SecretStoreError as exc:
+            QMessageBox.warning(self, "Токен", str(exc))
+            return
+        if not token:
+            QMessageBox.warning(self, "Поиск канала", "Сначала введите токен бота")
+            return
+        finder = ChannelFinderDialog(token, self._api_base(), self.ca_bundle.text().strip(), self)
+        if finder.exec() and finder.found:
+            self.chat.setText(str(finder.found["chat_id"]))
+            QMessageBox.information(self, "Канал найден", f"Канал: {finder.found['title'] or 'без названия'}\nНомер: {finder.found['chat_id']}\n"
+                                    "Нажмите «Сохранить».")
+        elif finder.error:
+            QMessageBox.warning(self, "Поиск канала", finder.error)
+
+    def check(self):
+        try:
+            token = self._token()
+            if not token:
+                QMessageBox.warning(self, "Проверка", "Сначала введите токен бота")
+                return
+            info = MaxPublisher(token, self.chat.text(), api_base=self._api_base(), ca_bundle=self.ca_bundle.text().strip()).check()
+        except (ValueError, PublishError, SecretStoreError) as exc:
+            QMessageBox.warning(self, "Проверка не пройдена", str(exc))
+            return
+        QMessageBox.information(self, "Бот работает", f"Бот: {info['bot']}\nКанал: {info['chat']}\nБот может публиковать посты.")
+
+    def save(self):
+        try:
+            save_max_settings(self.conn, self.chat.text(), self.api_base.text(), self.ca_bundle.text())
+            if self.token.text().strip():
+                self.secrets.set(MAX_TOKEN, self.token.text().strip())
+        except (ValueError, SecretStoreError) as exc:
+            QMessageBox.warning(self, "Не сохранено", str(exc))
+            return
+        self.token.clear()
+        self.accept()
+
+    def delete_token(self):
+        try:
+            self.secrets.delete(MAX_TOKEN)
+        except SecretStoreError as exc:
+            QMessageBox.warning(self, "Токен не удалён", str(exc))
+            return
+        self.refresh_state()
+
+
 class ContentPage(QWidget):
     """Черновики → «Копировать запрос» → вставка ответа → утверждение; календарь недели; паспорта сортов."""
     def __init__(self, conn: sqlite3.Connection, photos_dir, parent=None, secrets=None):
@@ -513,6 +693,7 @@ class ContentPage(QWidget):
         menu = QMenu(settings_button)
         menu.addAction("VK…", self.open_vk_settings)
         menu.addAction("Telegram…", self.open_telegram_settings)
+        menu.addAction("Max…", self.open_max_settings)
         settings_button.setMenu(menu)
         line.addWidget(settings_button)
         line.addStretch()
@@ -831,7 +1012,7 @@ class ContentPage(QWidget):
 
     # ---------- отправка на площадки ----------
     def _delivery_service(self) -> DeliveryService:
-        """Площадки с настроенным API: VK и Telegram при наличии токена; остальные работают в ручном режиме."""
+        """Площадки с настроенным API: VK, Telegram и Max при наличии токена (и канала); остальное — ручной режим."""
         publishers = {}
         try:
             token = vk_token(self.secrets)
@@ -851,6 +1032,17 @@ class ContentPage(QWidget):
         if bot_token and telegram["chat"]:
             try:
                 publishers["telegram"] = TelegramPublisher(bot_token, telegram["chat"], api_base=telegram["api_base"], proxy=telegram["proxy"])
+            except ValueError:
+                pass
+        try:
+            max_bot_token = max_token(self.secrets)
+        except SecretStoreError:
+            max_bot_token = None
+        max_settings = load_max_settings(self.conn)
+        if max_bot_token and max_settings["chat_id"]:
+            try:
+                publishers["max"] = MaxPublisher(max_bot_token, max_settings["chat_id"], api_base=max_settings["api_base"],
+                                                 ca_bundle=max_settings["ca_bundle"])
             except ValueError:
                 pass
         return DeliveryService(self.conn, publishers)
@@ -970,6 +1162,10 @@ class ContentPage(QWidget):
 
     def open_vk_settings(self):
         VkSettingsDialog(self.conn, self.secrets, self).exec()
+        self.refresh_deliveries()
+
+    def open_max_settings(self):
+        MaxSettingsDialog(self.conn, self.secrets, self).exec()
         self.refresh_deliveries()
 
     def open_telegram_settings(self):
