@@ -32,6 +32,11 @@ class OrderService:
         if order["status"] not in EDITABLE: raise ValueError("Состав заказа после отгрузки изменять нельзя")
         if float(item["qty"])<=0: raise ValueError("Количество должно быть больше нуля")
         with self._transaction():
+            plant_id = item.get("plant_id")
+            if plant_id is not None:
+                plant = self.conn.execute("SELECT is_archived FROM plants WHERE id=?", (plant_id,)).fetchone()
+                if plant is None or plant[0]:
+                    raise ValueError("Позиция не найдена или находится в архиве")
             reserved = order["status"] in ("confirmed", "assembled")
             if reserved: self.stock.release(order_id)
             cur=self.conn.execute("""INSERT INTO order_items(order_id,plant_id,sku_snapshot,name_snapshot,latin_snapshot,variety_snapshot,pot_snapshot,qty,unit_price_kop,unit_cost_kop,line_discount_type,line_discount_value,note,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(order_id,item.get("plant_id"),item.get("sku"),item["name"],item.get("latin"),item.get("variety"),item.get("pot"),item["qty"],int(item["unit_price_kop"]),int(item.get("unit_cost_kop",0)),item.get("discount_type"),float(item.get("discount_value",0)),item.get("note"),int(item.get("sort_order",0))))
@@ -55,7 +60,11 @@ class OrderService:
         order=self._get(order_id); current=order["status"]
         if target not in TRANSITIONS.get(current,set()): raise ValueError(f"Недопустимый переход: {current} → {target}")
         with self._transaction():
-            if target=="confirmed": self.stock.reserve(order_id,allow_negative)
+            if target=="confirmed":
+                archived = self.conn.execute("SELECT 1 FROM order_items i JOIN plants p ON p.id=i.plant_id WHERE i.order_id=? AND p.is_archived=1", (order_id,)).fetchone()
+                if archived:
+                    raise ValueError("Заказ содержит архивную позицию")
+                self.stock.reserve(order_id,allow_negative)
             elif target=="shipped": self.stock.ship(order_id)
             elif target=="cancelled":
                 if current in ("confirmed","assembled"): self.stock.release(order_id)
