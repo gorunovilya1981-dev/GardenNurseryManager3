@@ -40,3 +40,15 @@ def test_species_are_reused_by_name(tmp_path):
     assert species_name(conn, None) == ""
     assert conn.execute("SELECT COUNT(*) FROM species").fetchone()[0] == 1
     conn.close()
+
+
+def test_duplicate_position_normalization_and_archive(tmp_path):
+    import pytest
+    from garden_nursery_manager.services.position_service import ensure_unique_position
+    conn = database(tmp_path)
+    cur = conn.execute("INSERT INTO plants(name,pot,is_archived) VALUES(?,?,1)", ("Мята  Мама", "2 л"))
+    with pytest.raises(ValueError, match="уже существует"):
+        ensure_unique_position(conn, " мята мама ", "2  Л")
+    ensure_unique_position(conn, "Мята Мама", "р9")
+    ensure_unique_position(conn, "Мята Мама", "2 л", cur.lastrowid)
+    conn.close()
