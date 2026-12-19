@@ -15,6 +15,13 @@ class CustomerService:
     """CRUD покупателей с архивированием вместо физического удаления."""
     def __init__(self, conn: sqlite3.Connection): self.conn = conn
     def save(self, data: dict, customer_id: int | None = None) -> int:
+        with self.conn:
+            result = self._save(data, customer_id)
+            if "addresses" in data:
+                self._replace_addresses(result, data["addresses"])
+        return result
+
+    def _save(self, data: dict, customer_id: int | None = None) -> int:
         name, phone = data.get("full_name", "").strip(), data.get("phone", "").strip()
         if not name or not phone: raise ValueError("Укажите ФИО и телефон покупателя")
         kind = data.get("client_type", "individual")
@@ -29,7 +36,6 @@ class CustomerService:
         else:
             cur = self.conn.execute("""INSERT INTO customers(full_name,phone,phone_norm,email,client_type,inn,comment,personal_discount_pct) VALUES(?,?,?,?,?,?,?,?)""", values)
             result = int(cur.lastrowid)
-        self.conn.commit()
         return result
     def find_duplicates(self, phone: str, exclude_id: int | None = None) -> list[sqlite3.Row]:
         norm = normalize_phone(phone)
@@ -46,6 +52,10 @@ class CustomerService:
         return int(cur.lastrowid)
     def replace_addresses(self, customer_id: int, addresses: list[dict]) -> None:
         """Сохраняет набор адресов, принадлежащих выбранному покупателю."""
+        with self.conn:
+            self._replace_addresses(customer_id, addresses)
+
+    def _replace_addresses(self, customer_id: int, addresses: list[dict]) -> None:
         cleaned = []
         seen = set()
         for item in addresses:
@@ -62,19 +72,18 @@ class CustomerService:
             is_primary = is_primary and not primary_seen
             primary_seen = primary_seen or is_primary
             normalized.append((address, int(is_primary)))
-        with self.conn:
-            exists = self.conn.execute(
-                "SELECT 1 FROM customers WHERE id=?", (customer_id,)
-            ).fetchone()
-            if not exists:
-                raise ValueError("Покупатель не найден")
-            self.conn.execute(
-                "DELETE FROM customer_addresses WHERE customer_id=?", (customer_id,)
-            )
-            self.conn.executemany(
-                "INSERT INTO customer_addresses(customer_id,address,is_primary) VALUES(?,?,?)",
-                [(customer_id, address, is_primary) for address, is_primary in normalized],
-            )
+        exists = self.conn.execute(
+            "SELECT 1 FROM customers WHERE id=?", (customer_id,)
+        ).fetchone()
+        if not exists:
+            raise ValueError("Покупатель не найден")
+        self.conn.execute(
+            "DELETE FROM customer_addresses WHERE customer_id=?", (customer_id,)
+        )
+        self.conn.executemany(
+            "INSERT INTO customer_addresses(customer_id,address,is_primary) VALUES(?,?,?)",
+            [(customer_id, address, is_primary) for address, is_primary in normalized],
+        )
 
     def archive(self, customer_id: int) -> None:
         self.conn.execute("UPDATE customers SET is_archived=1,updated_at=CURRENT_TIMESTAMP WHERE id=?", (customer_id,)); self.conn.commit()

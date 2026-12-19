@@ -94,3 +94,41 @@ def test_customer_csv_export_neutralizes_spreadsheet_formulas(tmp_path):
     assert row[1].startswith("'+")
     assert row[2].startswith("'@")
     conn.close()
+
+
+def test_customer_and_addresses_rollback():
+    import pytest
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+        CREATE TABLE customers (
+            id INTEGER PRIMARY KEY,
+            full_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            phone_norm TEXT,
+            email TEXT,
+            client_type TEXT NOT NULL DEFAULT 'individual',
+            inn TEXT,
+            comment TEXT,
+            personal_discount_pct REAL NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE customer_addresses (
+            id INTEGER PRIMARY KEY,
+            customer_id INTEGER NOT NULL REFERENCES customers(id),
+            address TEXT NOT NULL,
+            is_primary INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO customers(id, full_name, phone) VALUES (1, 'Покупатель', '+70000000000');
+    
+        CREATE TRIGGER reject_address BEFORE INSERT ON customer_addresses
+        BEGIN SELECT RAISE(ABORT, 'test failure'); END;
+    """)
+    service = CustomerService(conn)
+    for customer_id in (None, 1):
+        with pytest.raises(sqlite3.IntegrityError):
+            service.save({"full_name": "Changed", "phone": "+123456789", "addresses": [{"address": "Test"}]}, customer_id)
+        assert conn.execute("SELECT full_name FROM customers").fetchall() == [("Покупатель",)]
+    conn.close()
