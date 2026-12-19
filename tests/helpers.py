@@ -17,3 +17,14 @@ def full_database(tmp_path):
     conn.commit()
     migrate(conn, path)
     return conn
+
+
+def wait_for_delivery(page):
+    """Дожидается результата фоновой отправки, обрабатывая события Qt."""
+    from time import monotonic
+    from PySide6.QtTest import QTest
+
+    deadline = monotonic() + 10
+    while page.delivery_in_progress and monotonic() < deadline:
+        QTest.qWait(10)
+    assert not page.delivery_in_progress

@@ -7,8 +7,9 @@ from PySide6.QtCore import QObject, QThread, Qt, QDate, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QInputDialog, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QTableView, QTabWidget, QVBoxLayout, QWidget)
+    QInputDialog, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableView, QTabWidget, QVBoxLayout, QWidget)
 from ...domain import DELIVERY_STATUSES, MAX_POST_PHOTOS, PASSPORT_FIELDS, PLATFORMS, POST_KINDS, POST_STATUSES
+from ...db.connection import Database
 from ...services.calendar_service import week_overview, week_start
 from ...services.content_service import ContentService
 from ...services.content_settings import load_content_settings, save_content_settings
@@ -18,7 +19,7 @@ from ...services.max_publisher import MaxPublisher, find_channel
 from ...services.platform_settings import (MAX_TOKEN, TELEGRAM_TOKEN, VK_TOKEN, load_max_settings, load_telegram_settings, load_vk_settings,
     max_token, save_max_settings, save_telegram_settings, save_vk_settings, telegram_token, vk_token)
 from ...services.prompt_builder import build_prompt
-from ...services.publisher import PublishError
+from ...services.publisher import PublishError, redact_secret
 from ...services.secret_store import KeyringSecretStore, SecretStoreError
 from ...services.telegram_publisher import TelegramPublisher
 from ...services.vk_publisher import VkPublisher
@@ -204,6 +205,49 @@ class TextSettingsDialog(QDialog):
         self.accept()
 
 
+class _ConnectionCheckWorker(QThread):
+    def __init__(self, publisher, token, parent):
+        super().__init__(parent)
+        self.publisher, self.token = publisher, token
+        self.result = None
+        self.error = ""
+
+    def run(self):
+        try:
+            self.result = self.publisher.check()
+        except (ValueError, PublishError) as exc:
+            self.error = redact_secret(exc, self.token)
+        except Exception:
+            self.error = "Не удалось получить ответ от площадки"
+
+
+class _ConnectionCheckDialog(QDialog):
+    """Показывает ход проверки, пока сетевой запрос выполняется в другом потоке."""
+
+    def __init__(self, publisher, token, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Проверка подключения")
+        self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Проверяются подключение и права на площадке…"))
+        progress = QProgressBar()
+        progress.setRange(0, 0)
+        layout.addWidget(progress)
+        self.worker = _ConnectionCheckWorker(publisher, token, self)
+        self.worker.finished.connect(self.accept)
+
+    def reject(self):
+        if not self.worker.isRunning():
+            super().reject()
+
+    def check(self):
+        self.worker.start()
+        self.exec()
+        if self.worker.error:
+            raise PublishError(self.worker.error)
+        return self.worker.result
+
+
 class VkSettingsDialog(QDialog):
     """Сообщество VK и токен администратора для автоматической публикации."""
     def __init__(self, conn, secrets, parent=None):
@@ -262,7 +306,8 @@ class VkSettingsDialog(QDialog):
             if not token:
                 QMessageBox.warning(self, "Проверка", "Сначала введите токен")
                 return
-            info = VkPublisher(token, self.group.text(), api_base=self.api_base.text().strip() or load_vk_settings(self.conn)["api_base"]).check()
+            publisher = VkPublisher(token, self.group.text(), api_base=self.api_base.text().strip() or load_vk_settings(self.conn)["api_base"])
+            info = _ConnectionCheckDialog(publisher, token, self).check()
         except (ValueError, PublishError, SecretStoreError) as exc:
             QMessageBox.warning(self, "Проверка не пройдена", str(exc))
             return
@@ -347,8 +392,9 @@ class TelegramSettingsDialog(QDialog):
             if not token:
                 QMessageBox.warning(self, "Проверка", "Сначала введите токен бота")
                 return
-            info = TelegramPublisher(token, self.chat.text(), api_base=self.api_base.text().strip() or load_telegram_settings(self.conn)["api_base"],
-                                     proxy=self.proxy.text().strip()).check()
+            publisher = TelegramPublisher(token, self.chat.text(), api_base=self.api_base.text().strip() or load_telegram_settings(self.conn)["api_base"],
+                                          proxy=self.proxy.text().strip())
+            info = _ConnectionCheckDialog(publisher, token, self).check()
         except (ValueError, PublishError, SecretStoreError) as exc:
             QMessageBox.warning(self, "Проверка не пройдена", str(exc))
             return
@@ -415,6 +461,7 @@ class ChannelFinderDialog(QDialog):
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.done.connect(self._finish)
+        self.thread.finished.connect(self._finish_cancel)
         self.thread.start()
 
     def exec(self):
@@ -425,6 +472,11 @@ class ChannelFinderDialog(QDialog):
         self.found, self.error = result, error
         if self.thread:
             self.thread.quit()
+        if self.worker.cancel_flag:
+            self.found, self.error = None, ""
+            if not self.thread or not self.thread.isRunning():
+                super().reject()
+            return
         if result:
             self.accept()
         else:
@@ -433,11 +485,15 @@ class ChannelFinderDialog(QDialog):
     def done_searching(self) -> bool:
         return not (self.thread and self.thread.isRunning())
 
+    def _finish_cancel(self):
+        if self.worker.cancel_flag:
+            super().reject()
+
     def reject(self):
         self.worker.cancel_flag = True
-        if self.thread:
-            self.thread.quit()
-            self.thread.wait(12000)
+        if self.thread and self.thread.isRunning():
+            self.label.setText("Завершается текущий запрос…")
+            return
         super().reject()
 
     def accept(self):
@@ -527,7 +583,8 @@ class MaxSettingsDialog(QDialog):
             if not token:
                 QMessageBox.warning(self, "Проверка", "Сначала введите токен бота")
                 return
-            info = MaxPublisher(token, self.chat.text(), api_base=self._api_base(), ca_bundle=self.ca_bundle.text().strip()).check()
+            publisher = MaxPublisher(token, self.chat.text(), api_base=self._api_base(), ca_bundle=self.ca_bundle.text().strip())
+            info = _ConnectionCheckDialog(publisher, token, self).check()
         except (ValueError, PublishError, SecretStoreError) as exc:
             QMessageBox.warning(self, "Проверка не пройдена", str(exc))
             return
@@ -553,6 +610,34 @@ class MaxSettingsDialog(QDialog):
         self.refresh_state()
 
 
+class _DeliveryWorker(QThread):
+    """Выполняет сетевые запросы со своим соединением SQLite вне потока Qt."""
+
+    def __init__(self, path, publishers, post_id, platform, confirm_unknown, parent):
+        super().__init__(parent)
+        self.path, self.publishers, self.post_id = path, publishers, post_id
+        self.platform, self.confirm_unknown = platform, confirm_unknown
+        self.result = None
+        self.error = ""
+
+    def run(self):
+        database = None
+        try:
+            database = Database(self.path)
+            service = DeliveryService(database.connection, self.publishers)
+            if self.platform:
+                self.result = service.publish(self.post_id, self.platform, self.confirm_unknown)
+            else:
+                self.result = service.publish_all(self.post_id)
+        except ValueError as exc:
+            self.error = str(exc)
+        except Exception:
+            self.error = "Не удалось завершить отправку. Проверьте её статус и площадку перед повтором."
+        finally:
+            if database is not None:
+                database.close()
+
+
 class ContentPage(QWidget):
     """Черновики → «Копировать запрос» → вставка ответа → утверждение; календарь недели; паспорта сортов."""
     def __init__(self, conn: sqlite3.Connection, photos_dir, parent=None, secrets=None):
@@ -560,6 +645,7 @@ class ContentPage(QWidget):
         self.conn, self.photos_dir = conn, Path(photos_dir)
         self.secrets = secrets or KeyringSecretStore()
         self.delivery_post_id = None
+        self._delivery_worker = None
         DeliveryService(conn).recover_interrupted()
         self.content = ContentService(conn)
         self.week_day = date.today()
@@ -671,6 +757,10 @@ class ContentPage(QWidget):
         title_row = QLabel("Отправка на площадки (для утверждённой публикации)")
         title_row.setStyleSheet("font-weight:bold;color:#234b2b")
         form.addWidget(title_row)
+        self.delivery_progress = QLabel()
+        self.delivery_progress.setWordWrap(True)
+        self.delivery_progress.hide()
+        form.addWidget(self.delivery_progress)
         self.deliveries_model = RecordsModel([("platform_label", "Площадка"), ("mode_label", "Режим"), ("status_label", "Статус"), ("detail", "Ссылка / ошибка")])
         self.deliveries_table = _table(self.deliveries_model)
         self.deliveries_table.setMaximumHeight(134)
@@ -1050,8 +1140,44 @@ class ContentPage(QWidget):
     def set_delivery_state(self, post_id):
         self.delivery_post_id = post_id
         for button in self.delivery_buttons.values():
-            button.setEnabled(post_id is not None)
+            button.setEnabled(post_id is not None and not self.delivery_in_progress)
         self.refresh_deliveries()
+
+    @property
+    def delivery_in_progress(self):
+        return self._delivery_worker is not None
+
+    def _start_delivery(self, publishers, platform=None, confirm_unknown=False):
+        if self.delivery_in_progress:
+            return
+        path = self.conn.execute("PRAGMA database_list").fetchone()[2]
+        if not path:
+            QMessageBox.warning(self, "Не отправлено", "Для фоновой отправки требуется база данных на диске")
+            return
+        worker = _DeliveryWorker(path, publishers, self.delivery_post_id, platform, confirm_unknown, self)
+        self._delivery_worker = worker
+        self.delivery_progress.setText("Идёт отправка на площадки. Можно продолжать работу в приложении.")
+        self.delivery_progress.show()
+        for button in self.delivery_buttons.values():
+            button.setEnabled(False)
+        worker.finished.connect(self._delivery_finished)
+        worker.start()
+
+    def _delivery_finished(self):
+        worker = self._delivery_worker
+        self._delivery_worker = None
+        self.delivery_progress.clear()
+        self.delivery_progress.hide()
+        self._autosave()
+        self.set_delivery_state(self.delivery_post_id)
+        self.refresh_posts()
+        if worker.error:
+            QMessageBox.warning(self, "Не отправлено", worker.error)
+        elif worker.platform:
+            self._report(worker.result)
+        else:
+            self._report_everywhere(worker.result)
+        worker.deleteLater()
 
     def refresh_deliveries(self):
         if self.delivery_post_id is None:
@@ -1081,6 +1207,8 @@ class ContentPage(QWidget):
             QMessageBox.warning(self, "Не опубликовано", f"{label}: {DELIVERY_STATUSES[delivery['status']].lower()}.\n{delivery['error'] or ''}")
 
     def publish_selected(self):
+        if self.delivery_in_progress:
+            return
         row = self._selected_platform()
         if row is None or self.delivery_post_id is None:
             return
@@ -1093,21 +1221,14 @@ class ContentPage(QWidget):
             return
         confirm_unknown = False
         if row["status"] == "unknown":
-            if QMessageBox.question(self, "Результат неизвестен", "Прошлая отправка могла дойти. Повторная отправка защищена от дубля, "
-                                    "но лучше сначала проверить площадку. Отправить повторно?") != QMessageBox.StandardButton.Yes:
+            if QMessageBox.question(self, "Результат неизвестен", "Прошлая отправка могла дойти. Проверьте площадку: повтор может создать дубль. "
+                                    "Отправить повторно?") != QMessageBox.StandardButton.Yes:
                 return
             confirm_unknown = True
-        try:
-            delivery = service.publish(self.delivery_post_id, row["platform"], confirm_unknown)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Не отправлено", str(exc))
-        else:
-            self._report(delivery)
-        self.refresh_deliveries()
-        self.refresh_posts()
+        self._start_delivery(service.publishers, row["platform"], confirm_unknown)
 
     def publish_everywhere(self):
-        if self.delivery_post_id is None:
+        if self.delivery_post_id is None or self.delivery_in_progress:
             return
         service = self._delivery_service()
         if not service.publishers:
@@ -1117,8 +1238,11 @@ class ContentPage(QWidget):
         names = ", ".join(PLATFORMS[p] for p in service.publishers)
         if QMessageBox.question(self, "Публикация", f"Опубликовать на площадках: {names}? Отменить отправку из приложения нельзя.") != QMessageBox.StandardButton.Yes:
             return
+        self._start_delivery(service.publishers)
+
+    def _report_everywhere(self, results):
         lines = []
-        for platform, result in service.publish_all(self.delivery_post_id).items():
+        for platform, result in results.items():
             label = PLATFORMS[platform]
             if isinstance(result, dict):
                 lines.append(f"{label}: {DELIVERY_STATUSES[result['status']].lower()}" + (f" — {result['error']}" if result["error"] else f" {result['url'] or ''}"))
@@ -1126,14 +1250,21 @@ class ContentPage(QWidget):
                 lines.append(f"{label}: {result}")
         lines.append("Остальные площадки: «Подготовить вручную».")
         QMessageBox.information(self, "Итог публикации", "\n".join(lines))
-        self.refresh_deliveries()
-        self.refresh_posts()
 
     def prepare_manual(self):
+        if self.delivery_in_progress:
+            return
         row = self._selected_platform()
         if row is None or self.delivery_post_id is None:
             return
         post = self.content.get(self.delivery_post_id)
+        try:
+            if post["status"] != "approved":
+                raise ValueError("Отправлять можно только утверждённую публикацию")
+            self.content.validate_publication(post)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Не подготовлено", str(exc))
+            return
         QApplication.clipboard().setText(post["body"])
         folder = Path(post["photos"][0]).parent if post["photos"] else self.photos_dir
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
@@ -1146,6 +1277,8 @@ class ContentPage(QWidget):
                                 "Опубликуйте запись на площадке, затем нажмите «Отметить опубликованным…».")
 
     def mark_published(self):
+        if self.delivery_in_progress:
+            return
         row = self._selected_platform()
         if row is None or self.delivery_post_id is None:
             return

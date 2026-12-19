@@ -5,12 +5,12 @@
 Защиты от повторной отправки у API нет, поэтому обрыв после отправки запроса даёт «результат неизвестен».
 """
 from __future__ import annotations
-import re
 import time
+from urllib.parse import urlsplit
 from ..domain import DEFAULT_MAX_API_BASE, MAX_PHOTOS_LIMIT, MAX_TEXT_LIMIT
 from .image_prep import prepare_photo
-from .platform_settings import normalize_max_chat
-from .publisher import PublishError, PublishResult
+from .platform_settings import normalize_max_chat, normalize_api_base
+from .publisher import PublishError, PublishResult, redact_secret
 
 CONNECT_TIMEOUT, READ_TIMEOUT, UPLOAD_TIMEOUT = 10, 60, 180
 NOT_READY_DELAYS = (2, 5, 10, 20)
@@ -54,14 +54,15 @@ class MaxPublisher:
         if not token:
             raise ValueError("Не задан токен бота Max")
         self.token, self.chat_id = token, normalize_max_chat(chat_id)
-        self.api_base = (api_base or DEFAULT_MAX_API_BASE).rstrip("/")
+        self.api_base = normalize_api_base(api_base, DEFAULT_MAX_API_BASE)
         self.session = session or make_session(ca_bundle)
         self.sleep = sleep
 
     # --- низкий уровень ---
     def _fail(self, status: int, payload, send: bool) -> PublishError:
         payload = payload if isinstance(payload, dict) else {}
-        code, text = str(payload.get("code", "")), str(payload.get("message", ""))
+        code = redact_secret(payload.get("code", ""), self.token)
+        text = redact_secret(payload.get("message", ""), self.token)
         details = f"код {status}" + (f": {code}" if code else "") + (f", {text}" if text else "")
         if status == 400 and "not.ready" in (code + text):
             return _NotReady(f"Max ещё обрабатывает вложение ({details})")
@@ -85,11 +86,11 @@ class MaxPublisher:
         except requests.exceptions.SSLError:
             raise PublishError(CERT_HINT) from None
         except requests.ConnectTimeout as exc:
-            raise PublishError(f"Нет связи с Max: {exc}") from None
+            raise PublishError(f"Нет связи с Max: {redact_secret(exc, self.token)}") from None
         except requests.RequestException as exc:
             if send:
-                raise PublishError(f"Связь с Max оборвалась во время отправки: {exc}", unknown=True) from None
-            raise PublishError(f"Нет связи с Max: {exc}") from None
+                raise PublishError(f"Связь с Max оборвалась во время отправки: {redact_secret(exc, self.token)}", unknown=True) from None
+            raise PublishError(f"Нет связи с Max: {redact_secret(exc, self.token)}") from None
         try:
             payload = response.json()
         except ValueError:
@@ -106,7 +107,10 @@ class MaxPublisher:
         url = self._request("POST", "/uploads", params={"type": "image"}).get("url")
         if not url:
             raise PublishError("Max не вернул адрес для загрузки фото")
-        host = re.sub(r"^https?://([^/:]+).*$", r"\1", url).lower()
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise PublishError("Max вернул небезопасный адрес загрузки фото")
+        host = parsed.hostname.lower()
         headers = {"Authorization": self.token} if host.endswith(TRUSTED_UPLOAD_HOSTS) else {}
         try:
             response = self.session.request("POST", url, headers=headers, files={"data": (name, content, mime)},
@@ -115,7 +119,7 @@ class MaxPublisher:
         except requests.exceptions.SSLError:
             raise PublishError(CERT_HINT) from None
         except (requests.RequestException, ValueError) as exc:
-            raise PublishError(f"Не удалось загрузить фото «{name}»: {exc}") from None
+            raise PublishError(f"Не удалось загрузить фото «{name}»: {redact_secret(exc, self.token)}") from None
         if response.status_code != 200:
             raise PublishError(f"Max не принял фото «{name}» (код {response.status_code})")
         photos = payload.get("photos") if isinstance(payload, dict) else None

@@ -34,6 +34,8 @@ def test_validation_on_create_and_update(tmp_path):
         content.create("sales", plant_ids=[404])
     with pytest.raises(ValueError, match="Не больше 3 фото"):
         content.create("sales", photos=["1", "2", "3", "4"])
+    with pytest.raises(ValueError, match="длиннее"):
+        content.create("personal", body="я" * 4001)
     pid = content.create("personal")
     with pytest.raises(ValueError, match="длиннее"):
         content.update(pid, body="я" * 4001)
@@ -98,4 +100,21 @@ def test_list_filter_archive_and_delete(tmp_path):
     content.delete_draft(a)
     assert [p["id"] for p in content.list_posts(status="draft")] == [c]
     assert conn.execute("SELECT COUNT(*) FROM post_photos").fetchone()[0] == 0
+    conn.close()
+
+
+def test_archived_position_and_missing_verified_passport_block_approval(tmp_path):
+    conn, content = service(tmp_path)
+    useful = content.create("useful", plant_ids=[1], body="Совет")
+    with pytest.raises(ValueError, match="проверенный паспорт"):
+        content.approve(useful)
+    species = conn.execute("INSERT INTO species(name,passport_verified) VALUES('Пион',1)").lastrowid
+    conn.execute("UPDATE plants SET species_id=? WHERE id=1", (species,))
+    conn.commit()
+    content.approve(useful)
+    sale = content.create("sales", plant_ids=[1], photos=["a.jpg"], body="Продажа")
+    conn.execute("UPDATE plants SET is_archived=1 WHERE id=1")
+    conn.commit()
+    with pytest.raises(ValueError, match="архивная"):
+        content.approve(sale)
     conn.close()

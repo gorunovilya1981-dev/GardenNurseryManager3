@@ -107,3 +107,46 @@ def test_backup_validation_detects_photo_tampering(tmp_path):
 
     with pytest.raises(ValueError, match="(?i)фотографий"):
         validate_backup(backup_path)
+
+
+def test_backup_with_no_photos_rejects_unexpected_files(tmp_path):
+    database = tmp_path / "nursery.sqlite3"
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    _database(database, "safe")
+    backup_path = create_backup(database, tmp_path / "backups", photos)
+    (backup_path.with_suffix(".photos") / "unverified.jpg").write_bytes(b"unexpected")
+    with pytest.raises(ValueError, match="(?i)фотографий"):
+        validate_backup(backup_path)
+
+
+@pytest.mark.parametrize("failure", ["move_old_photos", "replace_database"])
+def test_restore_failure_preserves_current_database_and_photos(tmp_path, monkeypatch, failure):
+    import os
+    from pathlib import Path
+    database = tmp_path / "nursery.sqlite3"
+    photos = tmp_path / "photos"
+    backups = tmp_path / "backups"
+    photos.mkdir()
+    _database(database, "original backup")
+    (photos / "plant.jpg").write_bytes(b"old photo")
+    backup_path = create_backup(database, backups, photos)
+    _database(database, "current data")
+    (photos / "plant.jpg").write_bytes(b"current photo")
+    real_replace = os.replace
+
+    def fail_replace(source, target):
+        if failure == "move_old_photos" and Path(source) == photos:
+            raise OSError("photo rename failed")
+        if failure == "replace_database" and Path(target) == database:
+            raise OSError("database rename failed")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="rename failed"):
+        restore_backup(backup_path, database, backups, photos)
+    conn = sqlite3.connect(database)
+    assert conn.execute("SELECT value FROM sample").fetchone()[0] == "current data"
+    conn.close()
+    assert (photos / "plant.jpg").read_bytes() == b"current photo"
+    assert len(list(backups.glob("backup_*.sqlite3"))) == 2

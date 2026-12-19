@@ -8,7 +8,7 @@ import sqlite3
 import uuid
 from ..domain import PLATFORMS
 from .content_service import ContentService
-from .publisher import PublishError, Publisher
+from .publisher import PublishError, Publisher, redact_secret
 
 
 class DeliveryService:
@@ -60,18 +60,22 @@ class DeliveryService:
         publisher = self.publishers.get(platform)
         if publisher is None:
             raise ValueError(f"Для площадки {PLATFORMS[platform]} автоматическая публикация не настроена")
-        post = self._approved(post_id)
-        existing = self.get(post_id, platform)
-        if existing:
-            if existing["status"] == "published":
-                raise ValueError(f"Уже опубликовано в {PLATFORMS[platform]}" + (f": {existing['url']}" if existing["url"] else ""))
-            if existing["status"] == "sending":
-                raise ValueError("Отправка уже идёт")
-            if existing["status"] == "unknown" and not confirm_unknown:
-                raise ValueError("Результат прошлой отправки неизвестен: проверьте площадку и отметьте публикацию вручную, "
-                                 "либо повторите отправку с подтверждением")
-        guid = existing["guid"] if existing else uuid.uuid4().hex
         with self.conn:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
+            post = self._approved(post_id)
+            existing = self.get(post_id, platform)
+            if existing:
+                if existing["status"] == "published":
+                    raise ValueError(f"Уже опубликовано в {PLATFORMS[platform]}" + (f": {existing['url']}" if existing["url"] else ""))
+                if existing["status"] == "sending":
+                    raise ValueError("Отправка уже идёт")
+                if existing["status"] == "unknown" and not confirm_unknown:
+                    raise ValueError("Результат прошлой отправки неизвестен: проверьте площадку и отметьте публикацию вручную, "
+                                     "либо повторите отправку с подтверждением")
+            self.content.validate_publication(post)
+            guid = existing["guid"] if existing else uuid.uuid4().hex
+            attempt = existing["attempts"] + 1 if existing else 1
             self.conn.execute(
                 "INSERT INTO post_deliveries(post_id,platform,status,mode,guid,attempts) VALUES(?,?,'sending','api',?,1) "
                 "ON CONFLICT(post_id,platform) DO UPDATE SET status='sending',mode='api',error=NULL,"
@@ -79,11 +83,13 @@ class DeliveryService:
         try:
             result = publisher.publish(post["body"], post["photos"], guid)
         except PublishError as exc:
-            self._finish(post_id, platform, "unknown" if exc.unknown else "failed", error=str(exc))
+            self._finish(post_id, platform, attempt, "unknown" if exc.unknown else "failed",
+                         error=redact_secret(exc, getattr(publisher, "token", None)))
         except Exception as exc:  # непредвиденная ошибка клиента: запись могла уйти
-            self._finish(post_id, platform, "unknown", error=f"Непредвиденная ошибка: {exc}")
+            self._finish(post_id, platform, attempt, "unknown",
+                         error=f"Непредвиденная ошибка: {redact_secret(exc, getattr(publisher, 'token', None))}")
         else:
-            self._finish(post_id, platform, "published", external_id=result.external_id, url=result.url)
+            self._finish(post_id, platform, attempt, "published", external_id=result.external_id, url=result.url)
         return self.get(post_id, platform)
 
     def publish_all(self, post_id: int) -> dict[str, dict | str]:
@@ -103,16 +109,18 @@ class DeliveryService:
     def mark_manual(self, post_id: int, platform: str, url: str = "") -> dict:
         """Фиксирует, что владелец опубликовал вручную."""
         self._check_platform(platform)
-        self._approved(post_id)
         url = (url or "").strip()
         if url and not url.startswith(("http://", "https://")):
             raise ValueError("Ссылка должна начинаться с http:// или https://")
-        existing = self.get(post_id, platform)
-        if existing and existing["status"] == "published" and existing["mode"] == "api":
-            raise ValueError("Публикация уже отправлена автоматически")
-        if existing and existing["status"] == "sending":
-            raise ValueError("Идёт автоматическая отправка")
         with self.conn:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
+            self._approved(post_id)
+            existing = self.get(post_id, platform)
+            if existing and existing["status"] == "published" and existing["mode"] == "api":
+                raise ValueError("Публикация уже отправлена автоматически")
+            if existing and existing["status"] == "sending":
+                raise ValueError("Идёт автоматическая отправка")
             self.conn.execute(
                 "INSERT INTO post_deliveries(post_id,platform,status,mode,guid,url,attempts,published_at) "
                 "VALUES(?,?,'published','manual',?,?,0,CURRENT_TIMESTAMP) "
@@ -121,10 +129,10 @@ class DeliveryService:
                 (post_id, platform, uuid.uuid4().hex, url or None))
         return self.get(post_id, platform)
 
-    def _finish(self, post_id, platform, status, error=None, external_id=None, url=None):
+    def _finish(self, post_id, platform, attempt, status, error=None, external_id=None, url=None):
         with self.conn:
             self.conn.execute(
                 "UPDATE post_deliveries SET status=?,error=?,external_id=COALESCE(?,external_id),url=COALESCE(?,url),"
                 "published_at=CASE WHEN ?='published' THEN CURRENT_TIMESTAMP ELSE published_at END,"
-                "updated_at=CURRENT_TIMESTAMP WHERE post_id=? AND platform=?",
-                (status, error, external_id, url, status, post_id, platform))
+                "updated_at=CURRENT_TIMESTAMP WHERE post_id=? AND platform=? AND status='sending' AND attempts=?",
+                (status, error, external_id, url, status, post_id, platform, attempt))

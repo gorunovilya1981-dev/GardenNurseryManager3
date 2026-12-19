@@ -10,6 +10,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import main
+from tests.helpers import wait_for_delivery
 from garden_nursery_manager.services.platform_settings import TELEGRAM_TOKEN, load_telegram_settings
 from garden_nursery_manager.services.publisher import PublishError, PublishResult
 from garden_nursery_manager.services.secret_store import MemorySecretStore
@@ -121,6 +122,7 @@ def test_automatic_publication_to_telegram_and_no_double_send(window):
     configure(window, page)
     select_platform(page, "telegram")
     page.publish_selected()
+    wait_for_delivery(page)
     assert FakeTelegram.created[-1] == (TOKEN, "@garden_channel", "https://api.telegram.org", "socks5://127.0.0.1:1080")
     assert FakeTelegram.calls[0][0] == "Продажа мяты"
     row = next(r for r in page.deliveries_model.rows if r["platform"] == "telegram")
@@ -128,6 +130,7 @@ def test_automatic_publication_to_telegram_and_no_double_send(window):
     assert "Telegram" in page.posts_model.rows[0]["status_label"]
     select_platform(page, "telegram")
     page.publish_selected()
+    wait_for_delivery(page)
     assert len(FakeTelegram.calls) == 1 and "Уже опубликовано" in window.messages[-1][2]
 
 
@@ -137,6 +140,7 @@ def test_unknown_telegram_result_is_not_retried_without_confirmation_and_error_h
     FakeTelegram.outcomes = [PublishError("Связь оборвалась во время отправки", unknown=True)]
     select_platform(page, "telegram")
     page.publish_selected()
+    wait_for_delivery(page)
     row = next(r for r in page.deliveries_model.rows if r["platform"] == "telegram")
     assert row["status_label"] == "Результат неизвестен"
     assert TOKEN not in str(window.db.c.execute("SELECT * FROM post_deliveries").fetchall()[0][:])
@@ -161,6 +165,7 @@ def test_publish_everywhere_runs_vk_and_telegram_independently(window):
         configure(window, page)
         page.secrets.set(VK_TOKEN, "vk-token")
         page.publish_everywhere()
+        wait_for_delivery(page)
         text = window.messages[-1][2]
         assert "Telegram: опубликовано" in text and "VK: ошибка — нет прав wall" in text
         assert len(FakeTelegram.calls) == 1

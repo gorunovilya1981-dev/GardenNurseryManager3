@@ -7,7 +7,10 @@ from __future__ import annotations
 import mimetypes
 import re
 from pathlib import Path
-from .publisher import PublishError, PublishResult
+from urllib.parse import urlsplit
+from ..domain import DEFAULT_VK_API_BASE
+from .platform_settings import normalize_api_base
+from .publisher import PublishError, PublishResult, redact_secret
 
 API_VERSION = "5.199"
 CONNECT_TIMEOUT, READ_TIMEOUT = 10, 60
@@ -37,11 +40,15 @@ class VkPublisher:
         if session is None:
             import requests
             session = requests.Session()
-        self.token, self.group_id, self.session, self.api_base = token, group_id, session, api_base.rstrip("/")
+        self.token, self.group_id, self.session = token, group_id, session
+        self.api_base = normalize_api_base(api_base, DEFAULT_VK_API_BASE)
 
     # --- низкоуровневые вызовы ---
     def _timeouts(self):
         return (CONNECT_TIMEOUT, READ_TIMEOUT)
+
+    def _clean(self, text: object) -> str:
+        return redact_secret(text, self.token)
 
     def _call(self, method: str, **params) -> dict | list:
         """Вызов метода API. Любая сетевая ошибка здесь означает, что запись не создавалась (кроме wall.post, см. publish)."""
@@ -51,13 +58,13 @@ class VkPublisher:
                                          timeout=self._timeouts())
             payload = response.json()
         except requests.RequestException as exc:
-            raise PublishError(f"Нет связи с VK: {exc}") from exc
+            raise PublishError(f"Нет связи с VK: {self._clean(exc)}") from None
         except ValueError as exc:
             raise PublishError("VK вернул ответ, который не удалось прочитать") from exc
         if "error" in payload:
             error = payload["error"]
             code = int(error.get("error_code", 0))
-            raise PublishError(f"{ERRORS.get(code, f'Ошибка VK API {code}')} (код {code}: {error.get('error_msg', '')})")
+            raise PublishError(f"{ERRORS.get(code, f'Ошибка VK API {code}')} (код {code}: {self._clean(error.get('error_msg', ''))})")
         return payload.get("response")
 
     def _upload(self, path: str) -> str:
@@ -67,13 +74,17 @@ class VkPublisher:
         if not file.is_file():
             raise PublishError(f"Файл фото не найден: {file.name}")
         server = self._call("photos.getWallUploadServer", group_id=self.group_id)
+        upload_url = server["upload_url"]
+        parsed = urlsplit(upload_url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise PublishError("VK вернул небезопасный адрес загрузки фото")
         try:
             with file.open("rb") as stream:
                 mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-                uploaded = self.session.post(server["upload_url"], files={"photo": (file.name, stream, mime)},
+                uploaded = self.session.post(upload_url, files={"photo": (file.name, stream, mime)},
                                              timeout=(CONNECT_TIMEOUT, 120)).json()
         except (requests.RequestException, ValueError) as exc:
-            raise PublishError(f"Не удалось загрузить фото «{file.name}»: {exc}") from exc
+            raise PublishError(f"Не удалось загрузить фото «{file.name}»: {self._clean(exc)}") from None
         if not uploaded.get("photo") or not uploaded.get("server") or not uploaded.get("hash"):
             raise PublishError(f"VK не принял фото «{file.name}»")
         saved = self._call("photos.saveWallPhoto", group_id=self.group_id, photo=uploaded["photo"],
@@ -104,9 +115,11 @@ class VkPublisher:
             response = self.session.post(f"{self.api_base}/wall.post", data={**params, "access_token": self.token, "v": API_VERSION},
                                          timeout=self._timeouts())
         except requests.ConnectTimeout as exc:
-            raise PublishError(f"Нет связи с VK: {exc}") from exc  # запрос не ушёл: записи нет
+            raise PublishError(f"Нет связи с VK: {self._clean(exc)}") from None  # запрос не ушёл: записи нет
         except requests.RequestException as exc:
-            raise PublishError(f"Связь с VK оборвалась во время публикации: {exc}", unknown=True) from exc
+            raise PublishError(f"Связь с VK оборвалась во время публикации: {self._clean(exc)}", unknown=True) from None
+        if response.status_code >= 500:
+            raise PublishError(f"Ошибка сервера VK (код {response.status_code})", unknown=True)
         try:
             payload = response.json()
         except ValueError as exc:
@@ -114,7 +127,7 @@ class VkPublisher:
         if "error" in payload:
             error = payload["error"]
             code = int(error.get("error_code", 0))
-            raise PublishError(f"{ERRORS.get(code, f'Ошибка VK API {code}')} (код {code}: {error.get('error_msg', '')})")
+            raise PublishError(f"{ERRORS.get(code, f'Ошибка VK API {code}')} (код {code}: {self._clean(error.get('error_msg', ''))})")
         post_id = (payload.get("response") or {}).get("post_id")
         if not post_id:
             raise PublishError("VK не вернул номер записи: проверьте стену сообщества", unknown=True)

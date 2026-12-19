@@ -1,11 +1,28 @@
 """Несекретные настройки площадок; токены лежат в хранилище секретов."""
 import re
 import sqlite3
+from urllib.parse import urlsplit
 from ..domain import DEFAULT_VK_API_BASE, DEFAULT_VK_GROUP_ID
 from .secret_store import SecretStore
 from .settings_service import SettingsService
 
 VK_TOKEN = "vk_token"
+
+
+def normalize_api_base(value: str, default: str = "") -> str:
+    """Разрешает HTTPS-адрес API без учётных данных, запроса и фрагмента."""
+    address = (value or default).strip().rstrip("/")
+    if not address:
+        return ""
+    try:
+        url = urlsplit(address)
+    except ValueError:
+        raise ValueError("Укажите корректный HTTPS-адрес API") from None
+    if url.scheme != "https" or not url.hostname:
+        raise ValueError("Адрес API должен начинаться с https://")
+    if url.username or url.password or url.query or url.fragment:
+        raise ValueError("Адрес API не должен содержать учётные данные, параметры или фрагмент")
+    return address
 
 
 def load_vk_settings(conn: sqlite3.Connection) -> dict:
@@ -18,9 +35,7 @@ def save_vk_settings(conn: sqlite3.Connection, group_id: str, api_base: str = ""
     group_id = (group_id or "").strip().lstrip("-")
     if not re.fullmatch(r"\d{1,12}", group_id):
         raise ValueError("Идентификатор сообщества — это число без «club» и «-», например 163525039")
-    api_base = (api_base or "").strip()
-    if api_base and not api_base.startswith("https://"):
-        raise ValueError("Адрес API должен начинаться с https://")
+    api_base = normalize_api_base(api_base)
     service = SettingsService(conn)
     service.set("vk_group_id", group_id)
     service.set("vk_api_base", api_base)
@@ -53,9 +68,7 @@ def load_telegram_settings(conn: sqlite3.Connection) -> dict:
 
 def save_telegram_settings(conn: sqlite3.Connection, chat: str, api_base: str = "", proxy: str = "") -> None:
     chat = normalize_chat(chat)
-    api_base = (api_base or "").strip().rstrip("/")
-    if api_base and not api_base.startswith("https://"):
-        raise ValueError("Адрес API должен начинаться с https://")
+    api_base = normalize_api_base(api_base)
     proxy = (proxy or "").strip()
     if proxy and not proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
         raise ValueError("Прокси укажите как http://хост:порт или socks5://хост:порт")
@@ -89,9 +102,7 @@ def load_max_settings(conn: sqlite3.Connection) -> dict:
 
 def save_max_settings(conn: sqlite3.Connection, chat_id: str, api_base: str = "", ca_bundle: str = "") -> None:
     chat_id = normalize_max_chat(chat_id)
-    api_base = (api_base or "").strip().rstrip("/")
-    if api_base and not api_base.startswith("https://"):
-        raise ValueError("Адрес API должен начинаться с https://")
+    api_base = normalize_api_base(api_base)
     ca_bundle = (ca_bundle or "").strip()
     if ca_bundle:
         from pathlib import Path

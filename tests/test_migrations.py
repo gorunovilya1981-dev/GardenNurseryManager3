@@ -28,6 +28,8 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
     backup_path = migrate(conn, path)
 
     assert backup_path is not None and backup_path.exists()
+    from garden_nursery_manager.services.backup_service import validate_backup
+    assert validate_backup(backup_path)["schema_version"] == 0
     assert tuple(
         conn.execute("SELECT id, name, qty, qty_reserved FROM plants").fetchone()
     ) == (9, "Туя", 15, 0)
@@ -61,4 +63,35 @@ def test_database_from_future_version_is_not_modified(tmp_path):
         raise AssertionError("База более новой версии не была отклонена")
 
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 999
+    conn.close()
+
+
+def test_failed_migration_rolls_back_schema_and_data_and_keeps_verified_copy(tmp_path, monkeypatch):
+    import pytest
+    from garden_nursery_manager.db import migrations
+    from garden_nursery_manager.services.backup_service import validate_backup
+    from tests.helpers import LEGACY_SCHEMA
+    data = tmp_path / "data"
+    data.mkdir()
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "plant.jpg").write_bytes(b"plant")
+    path = data / "legacy.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.executescript(LEGACY_SCHEMA)
+    conn.commit()
+    original = migrations._migrate_5_to_6
+
+    def fail(connection):
+        original(connection)
+        raise RuntimeError("проверка отката")
+
+    monkeypatch.setattr(migrations, "_migrate_5_to_6", fail)
+    with pytest.raises(RuntimeError, match="проверка отката"):
+        migrate(conn, path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert conn.execute("SELECT name,qty FROM plants").fetchone() == ("Пион", 8)
+    assert conn.execute("SELECT 1 FROM sqlite_master WHERE name='orders'").fetchone() is None
+    backup, = (tmp_path / "backups").glob("pre_migration_*.sqlite3")
+    assert validate_backup(backup)["photo_count"] == 1
     conn.close()

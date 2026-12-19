@@ -8,8 +8,8 @@ import json
 import re
 from ..domain import DEFAULT_TELEGRAM_API_BASE, TELEGRAM_CAPTION_LIMIT, TELEGRAM_MAX_PHOTOS, TELEGRAM_TEXT_LIMIT
 from .image_prep import prepare_photo
-from .platform_settings import normalize_chat
-from .publisher import PublishError, PublishResult
+from .platform_settings import normalize_chat, normalize_api_base
+from .publisher import PublishError, PublishResult, redact_secret
 
 CONNECT_TIMEOUT, READ_TIMEOUT, UPLOAD_TIMEOUT = 10, 60, 180
 _TOKEN = re.compile(r"\d{5,}:[A-Za-z0-9_-]{20,}")
@@ -23,7 +23,7 @@ class TelegramPublisher:
         if not _TOKEN.fullmatch(token):
             raise ValueError("Токен бота должен выглядеть как 123456789:AAH... (его выдаёт @BotFather)")
         self.token, self.chat = token, normalize_chat(chat)
-        self.api_base = (api_base or DEFAULT_TELEGRAM_API_BASE).rstrip("/")
+        self.api_base = normalize_api_base(api_base, DEFAULT_TELEGRAM_API_BASE)
         if session is None:
             import requests
             session = requests.Session()
@@ -33,7 +33,7 @@ class TelegramPublisher:
 
     # --- вспомогательное ---
     def _clean(self, text: str) -> str:
-        return str(text).replace(self.token, "***")
+        return redact_secret(text, self.token)
 
     def _fail(self, code: int, description: str, parameters: dict | None = None) -> PublishError:
         low = (description or "").lower()
@@ -66,6 +66,8 @@ class TelegramPublisher:
             if send:
                 raise PublishError(f"Связь с Telegram оборвалась во время отправки: {text}", unknown=True) from None
             raise PublishError(f"Нет связи с Telegram: {text}") from None
+        if response.status_code >= 500:
+            raise PublishError(f"Ошибка сервера Telegram (код {response.status_code})", unknown=send)
         try:
             payload = response.json()
         except ValueError:

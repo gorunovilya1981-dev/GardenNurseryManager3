@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,13 +69,17 @@ def validate_backup(database_backup: str | Path) -> dict:
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError("Не удалось прочитать manifest резервной копии") from exc
 
+    if not isinstance(manifest, dict):
+        raise ValueError("Некорректный manifest резервной копии")
     if manifest.get("database_sha256") != _digest(path):
         raise ValueError("Контрольная сумма базы данных не совпадает с manifest")
-    photo_count = int(manifest.get("photo_count", 0))
+    photo_count = manifest.get("photo_count", 0)
+    if type(photo_count) is not int or photo_count < 0:
+        raise ValueError("Некорректное количество фотографий в manifest")
     photo_dir = _photo_path(path)
     if photo_count and not photo_dir.is_dir():
         raise ValueError("В резервной копии отсутствует каталог фотографий")
-    if photo_count and sum(1 for item in photo_dir.rglob("*") if item.is_file()) != photo_count:
+    if photo_dir.is_dir() and sum(1 for item in photo_dir.rglob("*") if item.is_file()) != photo_count:
         raise ValueError("Количество фотографий не совпадает с manifest")
     if photo_count and manifest.get("photos_sha256") != _photos_digest(photo_dir):
         raise ValueError("Контрольная сумма фотографий не совпадает с manifest")
@@ -107,6 +112,8 @@ def create_backup(
     backups_dir: str | Path,
     photos_dir: str | Path,
     keep: int = 30,
+    *,
+    pre_migration: bool = False,
 ) -> Path:
     """Создаёт online-backup, копию фотографий и manifest после проверки."""
     source_path = Path(database_path)
@@ -115,13 +122,16 @@ def create_backup(
     if not source_path.is_file():
         raise FileNotFoundError(f"База данных не найдена: {source_path}")
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / f"backup_{datetime.now(timezone.utc):%Y%m%d_%H%M%S_%f}.sqlite3"
+    prefix = "pre_migration" if pre_migration else "backup"
+    target = target_dir / f"{prefix}_{datetime.now(timezone.utc):%Y%m%d_%H%M%S_%f}.sqlite3"
     target_photos = _photo_path(target)
     target_manifest = _manifest_path(target)
+    staged_database = target.with_suffix(".sqlite3.tmp")
+    temporary_manifest = target_manifest.with_suffix(".tmp")
 
     try:
         source = sqlite3.connect(source_path, timeout=30)
-        destination = sqlite3.connect(target)
+        destination = sqlite3.connect(staged_database)
         try:
             source.backup(destination)
             integrity = destination.execute("PRAGMA integrity_check").fetchone()[0]
@@ -141,23 +151,25 @@ def create_backup(
         manifest = {
             "created_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "database_file": target.name,
-            "database_sha256": _digest(target),
+            "database_sha256": _digest(staged_database),
             "schema_version": schema_version,
             "photo_count": photo_count,
             "photos_sha256": _photos_digest(target_photos) if photo_count else None,
             "photo_directory": target_photos.name if photo_count else None,
         }
-        temporary_manifest = target_manifest.with_suffix(".tmp")
         temporary_manifest.write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         os.replace(temporary_manifest, target_manifest)
+        # Копия появляется в списке только после подготовки manifest и фотографий.
+        os.replace(staged_database, target)
         validate_backup(target)
-        _cleanup(target_dir, max(1, int(keep)))
+        if not pre_migration:
+            _cleanup(target_dir, max(1, int(keep)))
         return target
     except Exception:
-        for related in (target, target_manifest, target_photos):
+        for related in (target, target_manifest, target_photos, staged_database, temporary_manifest):
             if related.is_dir():
                 shutil.rmtree(related, ignore_errors=True)
             elif related.exists():
@@ -174,7 +186,7 @@ def restore_backup(
     backups_dir: str | Path,
     photos_dir: str | Path,
 ) -> Path:
-    """Проверяет копию, создаёт pre-restore backup и атомарно заменяет данные."""
+    """Проверяет копию, сохраняет текущее состояние и заменяет БД и фотографии с откатом при ошибке."""
     source_backup = Path(backup_path)
     target_database = Path(database_path)
     target_photos = Path(photos_dir)
@@ -216,6 +228,19 @@ def restore_backup(
         else:
             staged_photos.mkdir(parents=True, exist_ok=True)
 
+        # Восстановление требует закрытой рабочей БД. Сначала переносим все
+        # зафиксированные изменения WAL в основной файл, чтобы сбой замены
+        # не лишил исходную БД последних транзакций.
+        if not target_database.is_file():
+            raise FileNotFoundError(f"База данных не найдена: {target_database}")
+        with closing(sqlite3.connect(target_database, timeout=30)) as current:
+            busy, _, _ = current.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if busy:
+                raise ValueError("Не удалось завершить изменения базы: закройте другие экземпляры приложения")
+        wal = Path(str(target_database) + "-wal")
+        if wal.exists() and wal.stat().st_size:
+            raise ValueError("В журнале WAL остались изменения: закройте другие экземпляры приложения")
+
         # Сохраняем текущее состояние до замены.
         pre_restore_backup = create_backup(
             target_database, backup_directory, target_photos
@@ -227,18 +252,20 @@ def restore_backup(
         raise
 
     moved_old_photos = False
+    installed_new_photos = False
     try:
         if target_photos.exists():
             os.replace(target_photos, old_photos)
             moved_old_photos = True
         os.replace(staged_photos, target_photos)
+        installed_new_photos = True
         for suffix in ("-wal", "-shm"):
             sidecar = Path(str(target_database) + suffix)
             if sidecar.exists():
                 sidecar.unlink()
         os.replace(staged_database, target_database)
     except Exception:
-        if target_photos.exists():
+        if installed_new_photos and target_photos.exists():
             shutil.rmtree(target_photos, ignore_errors=True)
         if moved_old_photos and old_photos.exists():
             os.replace(old_photos, target_photos)

@@ -1,6 +1,16 @@
 """Общий интерфейс отправки публикации на площадку."""
 from dataclasses import dataclass
 from typing import Protocol
+from urllib.parse import quote, quote_plus
+
+
+def redact_secret(value: object, secret: str | None) -> str:
+    """Удаляет токен в исходном и URL-кодированном виде из текста ошибки."""
+    text = str(value)
+    if secret:
+        for variant in {secret, quote(secret, safe=""), quote_plus(secret)}:
+            text = text.replace(variant, "***")
+    return text
 
 
 @dataclass(frozen=True)

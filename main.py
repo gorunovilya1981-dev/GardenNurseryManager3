@@ -330,6 +330,9 @@ class Main(QMainWindow):
         else:QMessageBox.warning(self,"Резервные копии","Не удалось создать копию (см. консоль)")
 
     def restore_backup(self):
+        if self.pages["Контент"].delivery_in_progress:
+            QMessageBox.warning(self,"Восстановление","Дождитесь окончания отправки публикации.")
+            return
         path,_=QFileDialog.getOpenFileName(
             self,"Выберите резервную копию",str(BACKUPS),"SQLite (*.sqlite3)"
         )
@@ -481,6 +484,10 @@ class Main(QMainWindow):
                 QMessageBox.information(self,"Экспорт","Файл сохранён: "+p)
             except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def closeEvent(self,e):
+        if self.pages["Контент"].delivery_in_progress:
+            QMessageBox.warning(self,"Закрытие","Дождитесь окончания отправки публикации.")
+            e.ignore()
+            return
         if not self._database_closed:
             backup()
             self.db.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
