@@ -99,3 +99,17 @@ def test_order_keeps_customer_snapshot_and_searches_contact(tmp_path):
  s.set_source(anonymous, "Telegram", "@buyer")
  assert s.list_orders("@buyer")[0]["customer_name"] == "@buyer"
  c.close()
+
+
+def test_empty_order_cannot_be_confirmed_and_last_confirmed_item_stays_reserved(tmp_path):
+ import pytest
+ c = database(tmp_path); s = OrderService(c); oid = s.create()
+ with pytest.raises(ValueError, match="хотя бы одну позицию"):
+  s.transition(oid, "confirmed")
+ item_id = s.add_item(oid, {"plant_id": 1, "name": "Пион", "qty": 2, "unit_price_kop": 20000})
+ s.transition(oid, "confirmed")
+ with pytest.raises(ValueError, match="хотя бы одна позиция"):
+  s.remove_item(oid, item_id)
+ assert len(s.get_items(oid)) == 1
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0] == 2
+ c.close()

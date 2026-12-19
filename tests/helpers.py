@@ -28,3 +28,14 @@ def wait_for_delivery(page):
     while page.delivery_in_progress and monotonic() < deadline:
         QTest.qWait(10)
     assert not page.delivery_in_progress
+
+
+def isolate_main_data(main, tmp_path, monkeypatch):
+    """Все файловые операции UI-теста выполняются в его временном каталоге."""
+    for folder in ("data", "photos", "backups"):
+        (tmp_path / folder).mkdir()
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    monkeypatch.setattr(main, "DBDIR", tmp_path / "data")
+    monkeypatch.setattr(main, "DB", tmp_path / "data" / "nursery.sqlite3")
+    monkeypatch.setattr(main, "PHOTOS", tmp_path / "photos")
+    monkeypatch.setattr(main, "BACKUPS", tmp_path / "backups")

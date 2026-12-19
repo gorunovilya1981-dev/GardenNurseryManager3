@@ -37,7 +37,7 @@ def week_overview(conn: sqlite3.Connection, day: date) -> dict:
     for kind, need in wanted.items():
         if kind != "personal" and counts[kind] < need:
             warnings.append(f"Не хватает публикаций «{POST_KINDS[kind].lower()}»: {counts[kind]} из {need}")
-    personal_limit = max(1, target // 3)
+    personal_limit = planned // 3
     if counts["personal"] > personal_limit:
         warnings.append(f"Личных публикаций {counts['personal']}: не больше трети ленты (до {personal_limit})")
     return {"start": start.isoformat(), "end": days[-1]["date"], "days": days, "target": target,

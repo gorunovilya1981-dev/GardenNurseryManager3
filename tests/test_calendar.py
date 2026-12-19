@@ -43,4 +43,7 @@ def test_peak_week_needs_five_and_personal_share_is_limited(tmp_path):
     assert "Запланировано 4 из 5: добавьте ещё 1" in warnings
     assert any("продажные" not in w and "продажная" in w and "1 из 2" in w for w in warnings)
     assert any("Личных публикаций 2" in w for w in warnings)
+    content.create("sales", "2026-05-08")
+    content.create("useful", "2026-05-09")
+    assert week_overview(conn, date(2026, 5, 4))["warnings"] == []  # две из шести — ровно треть
     conn.close()

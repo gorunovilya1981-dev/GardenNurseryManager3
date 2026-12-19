@@ -37,7 +37,8 @@ def test_status_rules_for_sales(tmp_path):
     expected = position(conn, "Мята Б", "ожидается", species="Мята Б")
     unknown = position(conn, "Мята В", "уточнить", species="Мята В")
     lost = position(conn, "Мята Г", "утрачена", species="Мята Г")
-    assert "скоро вернётся" in build_prompt(conn, "sales", [restoring], settings=SETTINGS)
+    restoring_prompt = build_prompt(conn, "sales", [restoring], settings=SETTINGS)
+    assert "Сроки возвращения не называй" in restoring_prompt and "скоро вернётся" not in restoring_prompt
     assert "ожидается" in build_prompt(conn, "sales", [expected], settings=SETTINGS) and "Доступно сейчас" not in build_prompt(conn, "sales", [expected], settings=SETTINGS)
     assert "не утверждай, что растение есть в наличии" in build_prompt(conn, "sales", [unknown], settings=SETTINGS)
     with pytest.raises(ValueError, match="утрачена"):
@@ -51,6 +52,7 @@ def test_missing_price_stock_and_passport_are_handled_explicitly(tmp_path):
     text = build_prompt(conn, "sales", [pid], settings=SETTINGS)
     assert "Цена не указана: цену не называй." in text
     assert "0 шт. (не обещай наличие)" in text
+    assert "Не призывай оформлять заказ" in text
     assert "Проверенного паспорта сорта нет" in text and "Аромат и вкус:" not in text
     conn.execute("UPDATE plants SET qty=5, qty_reserved=3 WHERE id=?", (pid,))
     assert "Доступно сейчас: 2 шт." in build_prompt(conn, "sales", [pid], settings=SETTINGS)

@@ -3,8 +3,10 @@ from __future__ import annotations
 import csv
 import sqlite3
 import math
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from .money_service import to_kopecks
+from .position_service import position_key
 
 _NAME_HEADERS = {"name", "название", "наименование", "растение"}
 _PRICE_HEADERS = {"price", "цена", "розница", "розничная цена"}
@@ -18,15 +20,15 @@ def _read_text(path: Path) -> str:
             pass
     raise ValueError("Не удалось прочитать файл: используйте UTF-8 или Windows-1251")
 
-def _price(value: str, line: int) -> float:
+def _price(value: str, line: int) -> Decimal:
     cleaned = value.strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
     if not cleaned:
-        return 0.0
+        return Decimal(0)
     try:
-        result = float(cleaned)
-    except ValueError as exc:
+        result = Decimal(cleaned)
+    except InvalidOperation as exc:
         raise ValueError(f"строка {line}: некорректная цена «{value}»") from exc
-    if not math.isfinite(result) or result < 0:
+    if not result.is_finite() or result < 0:
         raise ValueError(f"строка {line}: цена должна быть конечным неотрицательным числом")
     return result
 
@@ -60,6 +62,7 @@ def import_plants(conn: sqlite3.Connection, file_path: str | Path) -> dict:
     conn.execute("SAVEPOINT plant_import")
     columns = {row[1] for row in conn.execute("PRAGMA table_info(plants)")}
     try:
+        known = {position_key(row[0], None)[0] for row in conn.execute("SELECT name FROM plants")}
         for line_no, row in enumerate(rows, start=2 if has_header else 1):
             if not row or not any(cell.strip() for cell in row):
                 continue
@@ -70,25 +73,30 @@ def import_plants(conn: sqlite3.Connection, file_path: str | Path) -> dict:
             raw_price = row[price_col] if price_col is not None and price_col < len(row) else ""
             try:
                 price = _price(raw_price, line_no)
+                if "price_kop" in columns:
+                    price_kop = to_kopecks(price)
+                    if not 0 <= price_kop <= 2**63 - 1:
+                        raise ValueError(f"строка {line_no}: слишком большая цена")
+                elif not math.isfinite(float(price)):
+                    raise ValueError(f"строка {line_no}: слишком большая цена")
             except ValueError as exc:
                 errors.append(str(exc))
                 continue
-            exists = conn.execute("SELECT 1 FROM plants WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
-            if exists:
+            except (InvalidOperation, OverflowError):
+                errors.append(f"строка {line_no}: слишком большая цена")
+                continue
+            key = position_key(name, None)[0]
+            if key in known:
                 skipped += 1
                 continue
             if "price_kop" in columns:
-                price_kop = int(
-                    (Decimal(str(price)) * 100).quantize(
-                        Decimal("1"), rounding=ROUND_HALF_UP
-                    )
-                )
                 conn.execute(
                     "INSERT INTO plants(name, price, price_kop) VALUES (?, ?, ?)",
                     (name, price_kop / 100, price_kop),
                 )
             else:
-                conn.execute("INSERT INTO plants(name, price) VALUES (?, ?)", (name, price))
+                conn.execute("INSERT INTO plants(name, price) VALUES (?, ?)", (name, float(price)))
+            known.add(key)
             added += 1
         conn.execute("RELEASE plant_import")
     except Exception:

@@ -43,3 +43,13 @@ def test_import_updates_kopeck_price_column_when_available(tmp_path):
     assert conn.execute(
         "SELECT price, price_kop FROM plants WHERE name='Калина'"
     ).fetchone() == (123.45, 12345)
+
+
+def test_import_matches_cyrillic_names_and_repeated_spaces(tmp_path):
+    path = tmp_path / "plants.txt"
+    path.write_text("РОЗА\nМята  Мама\nмята мама\n", encoding="utf-8")
+    conn = _db()
+    result = import_plants(conn, path)
+    assert (result["added"], result["skipped"]) == (1, 2)
+    assert conn.execute("SELECT price FROM plants WHERE name='Роза'").fetchone()[0] == 120
+    conn.close()

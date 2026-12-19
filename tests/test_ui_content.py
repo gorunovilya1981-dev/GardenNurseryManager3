@@ -4,12 +4,13 @@ import tempfile
 from datetime import date
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="gnm_ui_"))
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import main
+from tests.helpers import isolate_main_data
 from garden_nursery_manager.services.passport_service import save_passport
 from garden_nursery_manager.ui.pages import content_page
 from garden_nursery_manager.ui.pages.content_page import PassportDialog, TextSettingsDialog
@@ -20,8 +21,7 @@ PLANT = ("", "Мята Мама", "", "", "Мята", "", "", "р9", 5, 50.0, 65
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])
-    (tmp_path / "data").mkdir()
-    monkeypatch.setattr(main, "DB", tmp_path / "data" / "nursery.sqlite3")
+    isolate_main_data(main, tmp_path, monkeypatch)
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
