@@ -2,7 +2,7 @@ name: Проверка приложения
 on:
   push:
     branches:
-      - refactor/stage-1-data-services
+      - main
   pull_request:
     branches:
       - main
