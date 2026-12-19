@@ -44,6 +44,8 @@ class StockService:
                 "WHERE order_id=? AND plant_id IS NOT NULL GROUP BY plant_id",
                 (order_id,),
             ).fetchall()
+            for row in self.conn.execute("SELECT qty FROM order_items WHERE order_id=? AND plant_id IS NOT NULL", (order_id,)):
+                _whole_quantity(row["qty"])
             for item in items:
                 needed = _whole_quantity(item["qty"])
                 plant = self.conn.execute(
@@ -71,10 +73,12 @@ class StockService:
             ).fetchall()
             for item in items:
                 quantity = _whole_quantity(item["qty"])
-                self.conn.execute(
-                    "UPDATE plants SET qty_reserved=MAX(0,qty_reserved-?) WHERE id=?",
-                    (quantity, item["plant_id"]),
+                updated = self.conn.execute(
+                    "UPDATE plants SET qty_reserved=qty_reserved-? WHERE id=? AND qty_reserved>=?",
+                    (quantity, item["plant_id"], quantity),
                 )
+                if updated.rowcount != 1:
+                    raise ValueError("Нарушена бронь заказа")
 
     def ship(self, order_id: int) -> None:
         """Списывает резерв и фиксирует снимок закупочной цены в движении."""
@@ -83,6 +87,8 @@ class StockService:
                 "SELECT * FROM order_items WHERE order_id=? AND plant_id IS NOT NULL",
                 (order_id,),
             ).fetchall()
+            if self.conn.execute("SELECT 1 FROM moves WHERE order_id=? AND kind='SALE'", (order_id,)).fetchone():
+                raise ValueError("Заказ уже отгружен")
             for item in items:
                 quantity = _whole_quantity(item["qty"])
                 plant = self.conn.execute(
@@ -112,6 +118,8 @@ class StockService:
     def return_shipped(self, order_id: int) -> None:
         """Возвращает ранее отгруженные позиции и записывает движения RETURN."""
         with self._transaction():
+            if self.conn.execute("SELECT 1 FROM moves WHERE order_id=? AND kind='RETURN'", (order_id,)).fetchone():
+                raise ValueError("Возврат заказа уже оформлен")
             moves = self.conn.execute(
                 "SELECT plant_id,order_item_id,qty,cost,price,cost_kop,price_kop FROM moves "
                 "WHERE order_id=? AND kind='SALE'",
