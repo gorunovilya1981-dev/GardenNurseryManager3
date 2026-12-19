@@ -42,3 +42,19 @@ def test_confirmed_edit_rolls_back_if_reservation_cannot_be_rebuilt(tmp_path):
  assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==7
  assert len(s.get_items(oid))==1
  c.close()
+
+
+def test_archived_position_cannot_be_added_or_confirmed(tmp_path):
+ import pytest
+ c=database(tmp_path); s=OrderService(c); oid=s.create()
+ item={"plant_id":1,"name":"Пион","qty":1,"unit_price_kop":20000}
+ s.add_item(oid,item)
+ c.execute("UPDATE plants SET is_archived=1 WHERE id=1"); c.commit()
+ with pytest.raises(ValueError, match="архив"):
+  s.add_item(oid,item)
+ with pytest.raises(ValueError, match="архив"):
+  s.transition(oid,"confirmed")
+ assert len(s.get_items(oid))==1
+ assert s.get_order(oid)["status"]=="draft"
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==0
+ c.close()
