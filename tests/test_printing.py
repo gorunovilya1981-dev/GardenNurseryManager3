@@ -46,3 +46,28 @@ def test_print_uses_historical_customer_and_final_line_amount(tmp_path):
         printer.save_pdf(oid, str(path), internal)
         assert path.read_bytes().startswith(b"%PDF")
     conn.close()
+
+
+def test_long_order_document_spans_multiple_a4_pages(tmp_path):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from garden_nursery_manager.printing.order_print import OrderPrintService
+    from garden_nursery_manager.services.order_service import OrderService
+    from tests.helpers import full_database
+
+    app = QApplication.instance() or QApplication([])
+    conn = full_database(tmp_path)
+    orders = OrderService(conn)
+    oid = orders.create()
+    for number in range(80):
+        orders.add_item(oid, {"name": f"Позиция {number} с длинным названием растения и сорта", "pot": "корень 3–5 почек",
+                              "qty": 1, "unit_price_kop": 12345})
+    printer = OrderPrintService(conn)
+    document = printer.document(oid)
+    assert document.pageCount() > 1
+    assert "Позиция 79" in document.toPlainText()
+    output = tmp_path / "long.pdf"
+    printer.save_pdf(oid, str(output))
+    assert output.read_bytes().startswith(b"%PDF")
+    conn.close()

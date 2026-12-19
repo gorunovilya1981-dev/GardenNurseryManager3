@@ -75,6 +75,8 @@ class OrderService:
         with self._transaction():
             order=self._get(order_id); current=order["status"]
             if target not in TRANSITIONS.get(current,set()): raise ValueError(f"Недопустимый переход: {current} → {target}")
+            if target in ("confirmed", "shipped") and not self.conn.execute("SELECT 1 FROM order_items WHERE order_id=?", (order_id,)).fetchone():
+                raise ValueError("Добавьте хотя бы одну позицию заказа")
             if target=="confirmed":
                 archived = self.conn.execute("SELECT 1 FROM order_items i JOIN plants p ON p.id=i.plant_id WHERE i.order_id=? AND p.is_archived=1", (order_id,)).fetchone()
                 if archived:
@@ -165,7 +167,11 @@ class OrderService:
                 raise ValueError("Состав заказа после отгрузки изменять нельзя")
             reserved = order["status"] in ("confirmed", "assembled")
             if reserved: self.stock.release(order_id)
-            self.conn.execute("DELETE FROM order_items WHERE id=? AND order_id=?", (item_id, order_id))
+            deleted = self.conn.execute("DELETE FROM order_items WHERE id=? AND order_id=?", (item_id, order_id))
+            if deleted.rowcount != 1:
+                raise ValueError("Позиция заказа не найдена")
+            if reserved and not self.conn.execute("SELECT 1 FROM order_items WHERE order_id=?", (order_id,)).fetchone():
+                raise ValueError("В подтверждённом заказе должна остаться хотя бы одна позиция")
             if reserved: self.stock.reserve(order_id)
             self.recalculate(order_id)
             self._log(order_id, "item_removed", f"Удалена позиция {item_id}")

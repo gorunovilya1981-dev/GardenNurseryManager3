@@ -3,13 +3,14 @@ import os
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="gnm_ui_"))
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from openpyxl import Workbook
 from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QMessageBox
 
 import main
+from tests.helpers import isolate_main_data
 from garden_nursery_manager.domain import FORMS, POSITION_STATUSES
 from garden_nursery_manager.services.order_service import OrderService
 from garden_nursery_manager.services.quick_sale import quick_sale
@@ -21,8 +22,7 @@ PLANT = ("", "Мята Мама", "", "", "Мята", "", "", "р9", 5, 50.0, 60
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])
-    (tmp_path / "data").mkdir()
-    monkeypatch.setattr(main, "DB", tmp_path / "data" / "nursery.sqlite3")
+    isolate_main_data(main, tmp_path, monkeypatch)
     for name in ("information", "warning", "critical"):
         monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
     w = main.Main()
@@ -129,3 +129,53 @@ def test_import_positions_button_adds_cards(window, tmp_path, monkeypatch):
     plants = window.db.plants()
     assert [(p["name"], p["pot"], p["price_kop"], p["status"]) for p in plants] == [("Мята Аврора", "р9", 65000, "уточнить")]
     assert window.cat.rowCount() == 1
+
+
+def test_initial_balance_and_position_rollback_together(window, monkeypatch):
+    def fail_species(*args):
+        raise ValueError("test species failure")
+
+    monkeypatch.setattr(main, "get_or_create_species", fail_species)
+    with pytest.raises(ValueError, match="species failure"):
+        window.db.save(PLANT, status="в наличии", species="Мята Мама")
+    assert window.db.c.execute("SELECT COUNT(*) FROM plants").fetchone()[0] == 0
+    assert window.db.c.execute("SELECT COUNT(*) FROM moves").fetchone()[0] == 0
+
+
+def test_direct_dbstore_sale_still_creates_order_and_historical_name(window):
+    window.db.save(PLANT, species="Мята Мама")
+    plant = window.db.plants()[0]
+    window.db.move(plant["id"], "SALE", 1, 50, 600, "розница")
+    assert window.db.c.execute("SELECT status,payment_status FROM orders").fetchone()[:] == ("completed", "paid")
+    renamed = list(PLANT)
+    renamed[1] = "Новое имя"
+    renamed[8] = 4
+    window.db.save(tuple(renamed), plant["id"], species="Мята Мама")
+    assert next(row for row in window.db.history() if row["kind"] == "SALE")["name"] == "Мята Мама"
+
+
+def test_excel_import_stops_if_backup_fails(window, tmp_path, monkeypatch):
+    path = tmp_path / "positions.xlsx"
+    workbook = Workbook()
+    workbook.active.title = "Позиции"
+    workbook.active.append(["Исходное название", "Растение", "Категория", "Форма поставки", "Цена, ₽", "Статус позиции"])
+    workbook.active.append(["Мята А", "Мята А", "Мята", "р9", 100, "уточнить"])
+    workbook.save(path)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), "Excel (*.xlsx)")))
+    monkeypatch.setattr(main, "backup", lambda: None)
+    window.import_positions_xlsx()
+    assert not window.db.plants()
+
+
+def test_failed_position_save_does_not_leave_copied_photo(window, tmp_path, monkeypatch):
+    photos = main.PHOTOS
+    window.db.save(PLANT)
+    source = tmp_path / "photo.jpg"
+    source.write_bytes(b"new image")
+    form = main.PlantForm(window)
+    form.ed["name"].setText(PLANT[1])
+    form.ed["pot"].setCurrentText(PLANT[7])
+    form.photo_source = source
+    window._save_position_form(form)
+    assert source.is_file() and not list(photos.iterdir())
+    assert len(window.db.plants()) == 1

@@ -1,4 +1,5 @@
 import os,sys,sqlite3,shutil,csv
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -13,7 +14,7 @@ from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
 from garden_nursery_manager.services.plant_import import import_plants
 from garden_nursery_manager.services.position_import import import_positions
-from garden_nursery_manager.services.position_service import ensure_unique_position, position_key, get_or_create_species, species_name as lookup_species_name
+from garden_nursery_manager.services.position_service import ensure_unique_position, position_identity_keys, get_or_create_species, species_name as lookup_species_name
 from garden_nursery_manager.services.quick_sale import quick_sale
 from garden_nursery_manager.services.source_report import sources_report, sales_summary
 from garden_nursery_manager.services.money_service import rub, from_kopecks
@@ -71,18 +72,40 @@ class DBStore:
         return self.c.execute("SELECT * FROM plants WHERE is_archived=0 AND (name LIKE ? OR sku LIKE ? OR latin LIKE ? OR category LIKE ?) ORDER BY name",(s,s,s,s)).fetchall()
     def get(self,i):return self.c.execute("SELECT * FROM plants WHERE id=?",(i,)).fetchone()
     def species_of(self,plant):return lookup_species_name(self.c,plant["species_id"]) if plant is not None else ""
-    def save(self,d: tuple[str | int | float, ...],i=None,status=None,species=None):
-        try:
+    @contextmanager
+    def _transaction(self):
+        if not self.c.in_transaction:
             with self.c:
+                self.c.execute("BEGIN IMMEDIATE")
+                yield
+            return
+        self.c.execute("SAVEPOINT dbstore_write")
+        try:
+            yield
+        except Exception:
+            self.c.execute("ROLLBACK TO dbstore_write")
+            self.c.execute("RELEASE dbstore_write")
+            raise
+        else:
+            self.c.execute("RELEASE dbstore_write")
+    def save(self,d: tuple[str | int | float, ...],i=None,status=None,species=None):
+        if not str(d[1] or "").strip():
+            raise ValueError("Укажите название позиции")
+        if status is not None and status not in POSITION_STATUSES:
+            raise ValueError("Неизвестный статус позиции")
+        try:
+            with self._transaction():
                 plant_id=i
                 if not i:
-                    ensure_unique_position(self.c, d[1], d[7])
+                    ensure_unique_position(self.c, d[1], d[7], species=species)
                 if i:
                     current=self.get(i)
                     if current is None:
                         raise ValueError("Растение не найдено")
-                    if position_key(current["name"], current["pot"]) != position_key(d[1], d[7]):
-                        ensure_unique_position(self.c, d[1], d[7], i)
+                    current_species = self.species_of(current)
+                    updated_species = current_species if species is None else species
+                    if position_identity_keys(current["name"], current["pot"], current_species) != position_identity_keys(d[1], d[7], updated_species):
+                        ensure_unique_position(self.c, d[1], d[7], i, updated_species)
                     if initial_stock_quantity(d[8]) != int(current["qty"] or 0):
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
@@ -126,12 +149,17 @@ class DBStore:
         price_kop = int((price_value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         cost_value = Decimal(cost_kop) / 100
         price_value = Decimal(price_kop) / 100
-        with self.c:
+        if k == "SALE":
+            quick_sale(self.c, i, qty, price_kop, note=note or "")
+            return
+        with self._transaction():
             pl=self.get(i)
             if pl is None:raise ValueError("Растение не найдено в базе")
+            if pl["is_archived"]:
+                raise ValueError("Позиция находится в архиве")
             current_qty = int(pl["qty"] or 0)
             available=current_qty-int(pl["qty_reserved"] or 0)
-            if k in ("SALE","WRITE_OFF") and qty>available:
+            if k=="WRITE_OFF" and qty>available:
                 raise ValueError(f"Недостаточно доступного остатка: доступно {available}, требуется {qty}")
             if k=="OPENING_BALANCE":
                 previous = self.c.execute("SELECT COUNT(*) FROM moves WHERE plant_id=?",(i,)).fetchone()[0]
@@ -161,7 +189,7 @@ class DBStore:
             inventory[key] = from_kopecks(inventory[key] or 0)
         return inventory | sales_summary(self.c)
     def archive(self,i):
-        with self.c:
+        with self._transaction():
             plant = self.get(i)
             if plant is None:
                 raise ValueError("Растение не найдено")
@@ -170,7 +198,7 @@ class DBStore:
             self.c.execute("UPDATE plants SET is_archived=1 WHERE id=?",(i,))
     def history(self):
         # LEFT JOIN: история операций сохраняется после архивирования карточки
-        return self.c.execute("SELECT moves.*,plants.name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id ORDER BY moves.id DESC").fetchall()
+        return self.c.execute("SELECT moves.*,COALESCE(order_items.name_snapshot,plants.name) name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id LEFT JOIN order_items ON order_items.id=moves.order_item_id ORDER BY moves.id DESC").fetchall()
 
 STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
 
@@ -180,7 +208,7 @@ class PlantForm(QDialog):
     keys=("sku","name","latin","variety","category","height","age","pot")
     labels=("Артикул","Название *","Латинское имя","Сорт","Категория","Высота","Возраст","Форма поставки")
     def __init__(self,parent,plant=None,species=""):
-        super().__init__(parent);self.setWindowTitle("Карточка позиции");self.resize(480,620);self.photo=plant["photo"] if plant else "";self.photo_source=None
+        super().__init__(parent);self.setWindowTitle("Карточка позиции");self.resize(480,620);self.photo=plant["photo"] if plant else "";self.photo_source=None;self.copied_photo=None
         lay=QVBoxLayout(self);form=QFormLayout();lay.addLayout(form);self.ed={}
         for k,l in zip(self.keys,self.labels):
             if k=="pot":
@@ -206,6 +234,7 @@ class PlantForm(QDialog):
             destination = PHOTOS / (
                 datetime.now().strftime("%Y%m%d_%H%M%S_%f_") + self.photo_source.name
             )
+            self.copied_photo = destination
             shutil.copy2(self.photo_source, destination)
             self.photo = str(destination)
             self.photo_source = None
@@ -374,7 +403,7 @@ class Main(QMainWindow):
                 table.setItem(r,c,it)
             if table.item(r,0):table.item(r,0).setData(Qt.ItemDataRole.UserRole,x["id"])
     def refresh_catalog(self):
-        if hasattr(self,"cat"):self.rows(self.cat,self.db.plants(self.search.text()),lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["status"],p["qty"],rub(p["cost"]),rub(p["price"])])
+        if hasattr(self,"cat"):self.rows(self.cat,self.db.plants(self.search.text()),lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["status"],p["qty"],rub(from_kopecks(p["cost_kop"])),rub(from_kopecks(p["price_kop"]))])
     def selected(self):
         r=self.cat.currentRow()
         return self.cat.item(r,0).data(Qt.ItemDataRole.UserRole) if r>=0 and self.cat.item(r,0) else None
@@ -382,38 +411,55 @@ class Main(QMainWindow):
         path,_=QFileDialog.getOpenFileName(self,"Импорт растений","","CSV/TXT (*.csv *.txt)")
         if not path:return
         try:
+            if not backup():
+                raise ValueError("Импорт отменён: не удалось создать проверенную резервную копию")
             result=import_plants(self.db.c,path)
             self.refresh()
-            message=f"Добавлено: {result['added']}\\nПропущено (уже есть): {result['skipped']}"
+            message=f"Добавлено: {result['added']}\nПропущено (уже есть): {result['skipped']}"
             if result["errors"]:
-                message+="\\n\\nСтроки с ошибками:\\n"+"\\n".join(result["errors"][:20])
-                if len(result["errors"])>20:message+=f"\\n… и ещё {len(result['errors'])-20}"
+                message+="\n\nСтроки с ошибками:\n"+"\n".join(result["errors"][:20])
+                if len(result["errors"])>20:message+=f"\n… и ещё {len(result['errors'])-20}"
             QMessageBox.information(self,"Импорт растений",message)
         except Exception as e:QMessageBox.warning(self,"Ошибка импорта",str(e))
     def import_positions_xlsx(self):
         path,_=QFileDialog.getOpenFileName(self,"Импорт позиций","","Excel (*.xlsx)")
         if not path:return
         try:
-            backup()
+            if not backup():
+                raise ValueError("Импорт отменён: не удалось создать проверенную резервную копию")
             result=import_positions(self.db.c,path)
             self.refresh()
             message=f"Добавлено позиций: {result['added']}\nУже были в каталоге: {result['skipped']}\nБез цены (внесите вручную): {result['no_price']}"
             if result["errors"]:
                 message+="\n\nСтроки с ошибками:\n"+"\n".join(result["errors"][:20])
+            if result["conflicts"]:
+                message+=f"\n\nСовпадения с расхождениями ({len(result['conflicts'])}):\n"+"\n".join(result["conflicts"][:20])
+                if len(result["conflicts"])>20:message+=f"\n… и ещё {len(result['conflicts'])-20}"
             QMessageBox.information(self,"Импорт позиций",message)
         except Exception as e:QMessageBox.warning(self,"Ошибка импорта",str(e))
     def add(self):
         d=PlantForm(self)
         if d.exec():
-            try:self.db.save(d.data(),status=d.status(),species=d.species());self.refresh()
-            except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
+            self._save_position_form(d)
     def edit(self):
         i=self.selected()
         if i:
             plant=self.db.get(i);d=PlantForm(self,plant,self.db.species_of(plant))
             if d.exec():
-                try:self.db.save(d.data(),i,status=d.status(),species=d.species());self.refresh()
-                except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
+                self._save_position_form(d,i)
+    def _save_position_form(self,form,position_id=None):
+        try:
+            self.db.save(form.data(),position_id,status=form.status(),species=form.species())
+            form.copied_photo = None
+            self.refresh()
+        except Exception as exc:
+            message = str(exc)
+            if form.copied_photo is not None:
+                try:
+                    form.copied_photo.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    message += f"\nНе удалось убрать фото после ошибки: {cleanup_error}"
+            QMessageBox.warning(self,"Ошибка",message)
     def delete(self):
         i=self.selected()
         if i and QMessageBox.question(self,"Архивировать","Убрать карточку из активного каталога? История операций и документы заказов сохранятся. Продолжить?")==QMessageBox.StandardButton.Yes:
@@ -434,10 +480,11 @@ class Main(QMainWindow):
                 if len(found)==1:pid=found[0]["id"]
             if pid is None:raise ValueError("Выберите растение из списка")
             p=self.db.get(pid)
-            c=cost.value() if (k=="PURCHASE" and cost is not None) else p["cost_kop"]/100
-            pr=price.value() if (k=="SALE" and price is not None and price.value()>0) else p["price_kop"]/100
-            if k=="SALE":quick_sale(self.db.c,pid,qty.value(),money_to_kopecks(pr),source=self.ops["SALE"]["source"].currentText(),note=note.text())
-            else:self.db.move(pid,k,qty.value(),c,pr,note.text())
+            c=cost.value() if (k=="PURCHASE" and cost is not None) else from_kopecks(p["cost_kop"])
+            if k=="SALE":
+                sale_price = money_to_kopecks(price.value()) if price is not None and price.value()>0 else p["price_kop"]
+                quick_sale(self.db.c,pid,qty.value(),sale_price,source=self.ops["SALE"]["source"].currentText(),note=note.text())
+            else:self.db.move(pid,k,qty.value(),c,from_kopecks(p["price_kop"]),note.text())
             QMessageBox.information(self,"Готово","Операция сохранена");qty.setValue(1);note.clear();self.refresh()
         except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def refresh(self):
@@ -445,27 +492,30 @@ class Main(QMainWindow):
         for kind in ("PURCHASE","SALE","WRITE_OFF"):
             combo=self.ops[kind]["combo"];model=combo.model();sel=combo.currentData();txt=combo.currentText();model.clear()
             for p in plants:
-                it=QStandardItem(f'{p["name"]} • {p["qty"]} шт.');it.setData(p["id"],Qt.ItemDataRole.UserRole);model.appendRow(it)
+                form = p["pot"] or "форма не указана"
+                available = (p["qty"] or 0) - (p["qty_reserved"] or 0)
+                stock_label = f'остаток {p["qty"]}' if kind=="PURCHASE" else f'доступно {available}'
+                it=QStandardItem(f'{p["name"]} • {form} • {stock_label} шт.');it.setData(p["id"],Qt.ItemDataRole.UserRole);model.appendRow(it)
             for i in range(model.rowCount()):
                 if model.item(i).data(Qt.ItemDataRole.UserRole)==sel:combo.setCurrentIndex(i);break
             else:
                 combo.setCurrentIndex(-1);combo.setEditText(txt)
         s=self.db.summary()
         for widget,val in zip(self.metrics,[s["count"] or 0,s["sold_today"] or 0,rub(s["revenue_today"]),rub(s["profit_month"])]):widget.setText(str(val))
-        top=sorted(plants,key=lambda plant_row:(plant_row["qty"] or 0)*(plant_row["price"] or 0),reverse=True)
-        self.rows(self.pop,top[:8],lambda plant_row:[plant_row["name"],plant_row["pot"],plant_row["qty"],rub(plant_row["price"])])
-        self.rows(self.st,plants,lambda plant_row:[plant_row["name"],plant_row["category"],plant_row["pot"],plant_row["qty"],rub(plant_row["cost"]),rub((plant_row["qty"] or 0)*(plant_row["cost"] or 0))])
+        top=sorted(plants,key=lambda plant_row:(plant_row["qty"] or 0)*(plant_row["price_kop"] or 0),reverse=True)
+        self.rows(self.pop,top[:8],lambda plant_row:[plant_row["name"],plant_row["pot"],plant_row["qty"],rub(from_kopecks(plant_row["price_kop"]))])
+        self.rows(self.st,plants,lambda plant_row:[plant_row["name"],plant_row["category"],plant_row["pot"],plant_row["qty"],rub(from_kopecks(plant_row["cost_kop"])),rub(from_kopecks((plant_row["qty"] or 0)*(plant_row["cost_kop"] or 0)))])
         self.fill_rows(self.sources_table,sources_report(self.db.c,datetime.now().year))
         self.pages["Заказы"].refresh()
         self.pages["Контент"].refresh()
         hist=self.db.history()
-        self.rows(self.latest,hist[:8],lambda move_row:[(move_row["created"] or "")[-8:],KINDS.get(move_row["kind"],move_row["kind"]),move_row["name"] or "—",rub(move_row["qty"]*(move_row["price"] if move_row["kind"]=="SALE" else move_row["cost"]))])
-        self.rows(self.hist,hist,lambda move_row:[move_row["created"],move_row["name"] or "—",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],rub(move_row["cost"]),rub(move_row["price"]),move_row["note"]])
+        self.rows(self.latest,hist[:8],lambda move_row:[(move_row["created"] or "")[-8:],KINDS.get(move_row["kind"],move_row["kind"]),move_row["name"] or "—",rub(from_kopecks((move_row["qty"] or 0)*(move_row["price_kop"] if move_row["kind"]=="SALE" else move_row["cost_kop"])))])
+        self.rows(self.hist,hist,lambda move_row:[move_row["created"],move_row["name"] or "—",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],rub(from_kopecks(move_row["cost_kop"])),rub(from_kopecks(move_row["price_kop"])),move_row["note"]])
         self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка сегодня: {rub(s["revenue_today"])} • Прибыль сегодня: {rub(s["profit_today"])}\nВыручка за месяц: {rub(s["revenue_month"])} • Прибыль за месяц: {rub(s["profit_month"])}')
         order_stats=self.db.c.execute("SELECT COUNT(*) count,COALESCE(SUM(total_kop),0) total,COALESCE(SUM(line_discount_total_kop+order_discount_kop),0) discounts FROM orders WHERE status IN ('shipped','delivered','completed')").fetchone()
         self.order_report.setText(f'Отгруженные заказы: {order_stats["count"]} • Сумма заказов: {rub(from_kopecks(order_stats["total"]))} • Скидки: {rub(from_kopecks(order_stats["discounts"]))}')
         order_rows=self.db.c.execute("SELECT o.id,o.number,o.created_at,o.status,o.total_kop,COALESCE(json_extract(o.customer_snapshot_json,'$.full_name'),c.full_name,NULLIF(o.contact,''),'—') customer FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC LIMIT 10").fetchall()
-        self.rows(self.orders_report,order_rows,lambda order_row:[order_row["number"],order_row["created_at"],order_row["customer"],{"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(order_row["status"],order_row["status"]),rub(order_row["total_kop"]/100)])
+        self.rows(self.orders_report,order_rows,lambda order_row:[order_row["number"],order_row["created_at"],order_row["customer"],{"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(order_row["status"],order_row["status"]),rub(from_kopecks(order_row["total_kop"]))])
     @staticmethod
     def fill_rows(table,data):
         table.setRowCount(len(data))

@@ -27,7 +27,7 @@ def test_import_adds_positions_species_and_exact_prices(tmp_path):
         [None, None, None, None, None, None, None],
     ])
     result = import_positions(conn, path)
-    assert result == {"added": 3, "skipped": 0, "no_price": 1, "errors": [], "priority": 0}
+    assert result == {"added": 3, "skipped": 0, "no_price": 1, "errors": [], "priority": 0, "conflicts": []}
     assert conn.execute("SELECT COUNT(*) FROM species").fetchone()[0] == 2
     row = conn.execute("SELECT * FROM plants WHERE name='Мята Дайкири'").fetchone()
     assert (row["pot"], row["price"], row["price_kop"], row["qty"], row["status"]) == ("р9", 650.5, 65050, 0, "уточнить")
@@ -109,4 +109,22 @@ def test_priority_column_marks_species_for_passport_even_for_existing_cards(tmp_
     again = import_positions(conn, workbook(tmp_path / "b.xlsx", rows, header=header))
     assert (again["added"], again["skipped"], again["priority"]) == (0, 2, 1)
     assert conn.execute("SELECT SUM(passport_priority) FROM species").fetchone()[0] == 2
+    conn.close()
+
+
+def test_same_species_and_equivalent_form_with_different_metadata_is_reported(tmp_path):
+    conn = database(tmp_path)
+    path = workbook(tmp_path / "p.xlsx", [
+        [1, "Мята А", "Мята А", "Мята", "2л", 500, "в наличии"],
+        [2, "Мята А (другая запись)", " МЯТА  А ", "Другое", "2 Л", 600, "в наличии"],
+        [3, "Мята А р9", "Мята А", "Мята", "P9", 350, "в наличии"],
+    ])
+    result = import_positions(conn, path)
+    assert (result["added"], result["skipped"]) == (2, 1)
+    assert len(result["conflicts"]) == 1
+    assert "категория" in result["conflicts"][0] and "цена" in result["conflicts"][0]
+    assert conn.execute("SELECT COUNT(*) FROM species").fetchone()[0] == 1
+    assert conn.execute("SELECT price_kop,category FROM plants WHERE name='Мята А'").fetchone()[:] == (50000, "Мята")
+    repeat = import_positions(conn, path)
+    assert (repeat["added"], repeat["skipped"]) == (0, 3)
     conn.close()

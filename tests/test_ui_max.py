@@ -4,13 +4,13 @@ import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="gnm_ui_"))
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import main
-from tests.helpers import wait_for_delivery
+from tests.helpers import isolate_main_data, wait_for_delivery
 from garden_nursery_manager.services.platform_settings import MAX_TOKEN, load_max_settings
 from garden_nursery_manager.services.publisher import PublishError, PublishResult
 from garden_nursery_manager.services.secret_store import MemorySecretStore
@@ -40,8 +40,7 @@ class FakeMax:
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])
-    (tmp_path / "data").mkdir()
-    monkeypatch.setattr(main, "DB", tmp_path / "data" / "nursery.sqlite3")
+    isolate_main_data(main, tmp_path, monkeypatch)
     messages = []
     for name in ("information", "warning"):
         monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, _n=name, **k: messages.append((_n, a[1], a[2])) or QMessageBox.StandardButton.Ok))

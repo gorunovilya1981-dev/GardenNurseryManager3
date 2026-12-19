@@ -88,6 +88,7 @@ def test_sources_report_counts_only_shipped_orders_by_year_and_legacy_sales(tmp_
 
 def test_financial_summary_uses_order_totals_and_excludes_cancelled_sales(tmp_path):
     from decimal import Decimal
+    from datetime import datetime
     conn = database(tmp_path)
     service = OrderService(conn)
     oid = service.create()
@@ -111,4 +112,6 @@ def test_financial_summary_uses_order_totals_and_excludes_cancelled_sales(tmp_pa
     assert summary["sold_today"] == 3
     assert summary["revenue_today"] == summary["revenue_month"] == Decimal("379.99")
     assert summary["profit_today"] == summary["profit_month"] == Decimal("174.99")
+    rows = {row[0]: row for row in sources_report(conn, datetime.now().year)}
+    assert rows["Не указан"][2] == Decimal("359.99")
     conn.close()

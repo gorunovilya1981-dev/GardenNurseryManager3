@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLine
     QPushButton,QTableView,QHeaderView,QMessageBox,QDialog,QDialogButtonBox,QDoubleSpinBox,
     QSpinBox,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
 from ...services.order_service import OrderService,TRANSITIONS
-from ...services.money_service import rub, to_kopecks
+from ...services.money_service import rub, to_kopecks, from_kopecks
 from ...services.settings_service import SettingsService
 from ...printing.order_print import OrderPrintService
 from ...domain import SOURCES, DEFAULT_SOURCE
@@ -18,9 +18,12 @@ class AddItemDialog(QDialog):
     def __init__(self,conn,parent=None):
         super().__init__(parent); self.setWindowTitle("Позиция заказа"); self.resize(430,300); self.conn=conn
         root=QVBoxLayout(self); form=QFormLayout(); root.addLayout(form)
-        self.plant=QComboBox(); self.plants=conn.execute("SELECT id,sku,name,pot,qty,cost,price FROM plants WHERE is_archived=0 ORDER BY name").fetchall()
+        self.plant=QComboBox(); self.plants=conn.execute("SELECT id,sku,name,pot,qty,qty_reserved,cost_kop,price_kop FROM plants WHERE is_archived=0 ORDER BY name").fetchall()
         self.plant.addItem("Свободная строка / услуга",None)
-        for p in self.plants:self.plant.addItem(f'{p["name"]} • остаток {p["qty"]}',p["id"])
+        for p in self.plants:
+            form = p["pot"] or "форма не указана"
+            available = (p["qty"] or 0) - (p["qty_reserved"] or 0)
+            self.plant.addItem(f'{p["name"]} • {form} • доступно {available}',p["id"])
         self.name=QLineEdit(); self.sku=QLineEdit(); self.pot=QLineEdit()
         self.qty=QSpinBox(); self.qty.setRange(1,100000); self.qty.setValue(1)
         self.price=QDoubleSpinBox(); self.price.setRange(0,100000000); self.price.setDecimals(2)
@@ -35,7 +38,7 @@ class AddItemDialog(QDialog):
         p=next((x for x in self.plants if x["id"]==pid),None)
         if p:
             self.name.setText(p["name"]); self.sku.setText(p["sku"] or ""); self.pot.setText(p["pot"] or "")
-            self.price.setValue(float(p["price"] or 0)); self.cost.setValue(float(p["cost"] or 0))
+            self.price.setValue(float(from_kopecks(p["price_kop"] or 0))); self.cost.setValue(float(from_kopecks(p["cost_kop"] or 0)))
     def accept(self):
         if not self.name.text().strip(): QMessageBox.warning(self,"Проверка","Введите наименование позиции."); return
         super().accept()
@@ -118,7 +121,7 @@ class OrderEditor(QDialog):
             "discount_kop": row["line_discount_kop"] + row["allocated_order_discount_kop"],
             "total_kop": row["line_net_kop"] - row["allocated_order_discount_kop"],
         } for row in rows])
-        order=self.service.get_order(self.order_id); self.total.setText("Итого: "+rub((order["total_kop"] or 0)/100))
+        order=self.service.get_order(self.order_id); self.total.setText("Итого: "+rub(from_kopecks(order["total_kop"] or 0)))
     def add_item(self):
         dlg=AddItemDialog(self.conn,self)
         if dlg.exec():
@@ -179,7 +182,7 @@ class OrdersPage(QWidget):
             self.search.setPlaceholderText(f"Заказы покупателя: {self.customer_filter_name}")
         else:
             self.search.setPlaceholderText("Поиск по номеру или покупателю…")
-        self.model.set_rows([dict(x)|{"status_label":STATUS.get(x["status"],x["status"]),"payment_status":PAY.get(x["payment_status"],x["payment_status"]),"total_label":rub((x["total_kop"] or 0)/100)} for x in rows])
+        self.model.set_rows([dict(x)|{"status_label":STATUS.get(x["status"],x["status"]),"payment_status":PAY.get(x["payment_status"],x["payment_status"]),"total_label":rub(from_kopecks(x["total_kop"] or 0))} for x in rows])
     def create_order(self):
         customer=self.conn.execute("SELECT * FROM customers WHERE is_archived=0 AND id=?", (self.customer_filter_id,)).fetchone()
         snapshot={key: customer[key] for key in ("full_name", "phone", "email", "inn")} if customer else {}

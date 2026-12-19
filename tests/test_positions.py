@@ -52,3 +52,16 @@ def test_duplicate_position_normalization_and_archive(tmp_path):
     ensure_unique_position(conn, "Мята Мама", "р9")
     ensure_unique_position(conn, "Мята Мама", "2 л", cur.lastrowid)
     conn.close()
+
+
+def test_explicit_species_and_form_prevent_renamed_position_duplicate(tmp_path):
+    import pytest
+    from garden_nursery_manager.services.position_service import ensure_unique_position
+    conn = database(tmp_path)
+    species = get_or_create_species(conn, "Мята Мама")
+    conn.execute("INSERT INTO plants(name,pot,species_id) VALUES(?,?,?)", ("Мята Мама", "р9", species))
+    assert get_or_create_species(conn, " МЯТА  МАМА ") == species
+    with pytest.raises(ValueError, match="уже существует"):
+        ensure_unique_position(conn, "Мята Мама (новое название)", "P9", species="мята мама")
+    ensure_unique_position(conn, "Мята Мама 2 л", "2л", species="Мята Мама")
+    conn.close()
