@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from ..domain import DEFAULT_POSITION_STATUS, POSITION_STATUSES
 from .money_service import to_kopecks
-from .position_service import get_or_create_species
+from .position_service import get_or_create_species, position_key
 
 REQUIRED = ("Исходное название", "Растение", "Категория", "Форма поставки", "Цена, ₽", "Статус позиции")
 PRIORITY_COLUMN = "Паспорт (приоритет)"  # необязательный: «да» помечает растение приоритетным для паспорта
@@ -42,7 +42,7 @@ def import_positions(conn: sqlite3.Connection, file_path: str | Path) -> dict:
     added = skipped = no_price = priority = 0
     errors: list[str] = []
     # Сравнение в Python: SQLite NOCASE не различает регистр кириллицы.
-    known = {((r[0] or "").casefold(), (r[1] or "").strip().casefold()) for r in conn.execute("SELECT name,pot FROM plants")}
+    known = {position_key(r[0], r[1]) for r in conn.execute("SELECT name,pot FROM plants")}
     conn.execute("SAVEPOINT position_import")
     try:
         for line, row in enumerate(data, start=2):
@@ -60,7 +60,7 @@ def import_positions(conn: sqlite3.Connection, file_path: str | Path) -> dict:
             except Exception:
                 errors.append(f"строка {line}: некорректная цена «{cell(row, 'Цена, ₽')}»")
                 continue
-            key = (name.casefold(), form.casefold())
+            key = position_key(name, form)
             flagged = priority_index is not None and priority_index < len(row) and str(row[priority_index] or "").strip().casefold() in ("да", "yes", "1", "true")
             if flagged:
                 found = conn.execute("SELECT id FROM species WHERE name=?", (cell(row, "Растение"),)).fetchone()
