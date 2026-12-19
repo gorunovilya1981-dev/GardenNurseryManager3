@@ -15,7 +15,8 @@ from garden_nursery_manager.services.plant_import import import_plants
 from garden_nursery_manager.services.position_import import import_positions
 from garden_nursery_manager.services.position_service import ensure_unique_position, position_key, get_or_create_species, species_name as lookup_species_name
 from garden_nursery_manager.services.quick_sale import quick_sale
-from garden_nursery_manager.services.source_report import sources_report
+from garden_nursery_manager.services.source_report import sources_report, sales_summary
+from garden_nursery_manager.services.money_service import rub, from_kopecks
 from garden_nursery_manager.domain import FORMS, POSITION_STATUSES, SOURCES
 from garden_nursery_manager.services.backup_service import create_backup, restore_backup as restore_database
 
@@ -24,8 +25,6 @@ DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
 for directory_path in (DBDIR,PHOTOS,BACKUPS):directory_path.mkdir(parents=True,exist_ok=True)
 SECRET_STORE=KeyringSecretStore()  # токены площадок: диспетчер учётных данных Windows
 DB=DBDIR/"nursery.sqlite3"
-
-def rub(amount):return f"{float(amount or 0):,.2f} ₽".replace(","," ")
 
 def money_to_kopecks(value):
     try:
@@ -157,16 +156,10 @@ class DBStore:
                 (i,k,qty,float(cost_value),float(price_value),cost_kop,price_kop,note,datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
     def summary(self):
-        a=self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost_kop)/100.0 cost,SUM(qty*price_kop)/100.0 value FROM plants WHERE is_archived=0").fetchone()
-        b=self.c.execute("""SELECT SUM(qty) sold_today,SUM(qty*price_kop)/100.0 revenue_today,
-            SUM(qty*(price_kop-cost_kop))/100.0 profit_today FROM moves WHERE kind='SALE' AND
-            ((created_at_utc IS NOT NULL AND date(created_at_utc)=date('now'))
-             OR (created_at_utc IS NULL AND date(created)=date('now','localtime')))""").fetchone()
-        m=self.c.execute("""SELECT SUM(qty*price_kop)/100.0 revenue_month,SUM(qty*(price_kop-cost_kop))/100.0 profit_month
-            FROM moves WHERE kind='SALE' AND
-            ((created_at_utc IS NOT NULL AND strftime('%Y-%m',created_at_utc)=strftime('%Y-%m','now'))
-             OR (created_at_utc IS NULL AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')))""").fetchone()
-        return dict(a)|dict(b)|dict(m)
+        inventory = dict(self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost_kop) cost,SUM(qty*price_kop) value FROM plants WHERE is_archived=0").fetchone())
+        for key in ("cost", "value"):
+            inventory[key] = from_kopecks(inventory[key] or 0)
+        return inventory | sales_summary(self.c)
     def archive(self,i):
         with self.c:
             plant = self.get(i)
@@ -181,7 +174,7 @@ class DBStore:
 
 STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
 
-KINDS={"PURCHASE":"Поступление","SALE":"Продажа","WRITE_OFF":"Списание","OPENING_BALANCE":"Начальный остаток"}
+KINDS={"PURCHASE":"Поступление","SALE":"Продажа","RETURN":"Возврат","WRITE_OFF":"Списание","OPENING_BALANCE":"Начальный остаток"}
 
 class PlantForm(QDialog):
     keys=("sku","name","latin","variety","category","height","age","pot")
@@ -466,9 +459,9 @@ class Main(QMainWindow):
         self.rows(self.latest,hist[:8],lambda move_row:[(move_row["created"] or "")[-8:],KINDS.get(move_row["kind"],move_row["kind"]),move_row["name"] or "—",rub(move_row["qty"]*(move_row["price"] if move_row["kind"]=="SALE" else move_row["cost"]))])
         self.rows(self.hist,hist,lambda move_row:[move_row["created"],move_row["name"] or "—",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],rub(move_row["cost"]),rub(move_row["price"]),move_row["note"]])
         self.report.setText(f'Остаток: {s["qty"] or 0} шт. • Стоимость закупки: {rub(s["cost"])} • Розничная оценка: {rub(s["value"])}\nВыручка сегодня: {rub(s["revenue_today"])} • Прибыль сегодня: {rub(s["profit_today"])}\nВыручка за месяц: {rub(s["revenue_month"])} • Прибыль за месяц: {rub(s["profit_month"])}')
-        order_stats=self.db.c.execute("SELECT COUNT(*) count,COALESCE(SUM(total_kop),0) total,COALESCE(SUM(line_discount_total_kop+order_discount_kop),0) discounts FROM orders").fetchone()
-        self.order_report.setText(f'Заказы: {order_stats["count"]} • Сумма заказов: {rub(order_stats["total"]/100)} • Скидки: {rub(order_stats["discounts"]/100)}')
-        order_rows=self.db.c.execute("SELECT o.id,o.number,o.created_at,o.status,o.total_kop,COALESCE(c.full_name,json_extract(o.customer_snapshot_json,'$.full_name'),'—') customer FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC LIMIT 10").fetchall()
+        order_stats=self.db.c.execute("SELECT COUNT(*) count,COALESCE(SUM(total_kop),0) total,COALESCE(SUM(line_discount_total_kop+order_discount_kop),0) discounts FROM orders WHERE status IN ('shipped','delivered','completed')").fetchone()
+        self.order_report.setText(f'Отгруженные заказы: {order_stats["count"]} • Сумма заказов: {rub(from_kopecks(order_stats["total"]))} • Скидки: {rub(from_kopecks(order_stats["discounts"]))}')
+        order_rows=self.db.c.execute("SELECT o.id,o.number,o.created_at,o.status,o.total_kop,COALESCE(json_extract(o.customer_snapshot_json,'$.full_name'),c.full_name,NULLIF(o.contact,''),'—') customer FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC LIMIT 10").fetchall()
         self.rows(self.orders_report,order_rows,lambda order_row:[order_row["number"],order_row["created_at"],order_row["customer"],{"draft":"Черновик","confirmed":"Подтверждён","assembled":"Собран","shipped":"Отгружен","delivered":"Доставлен","completed":"Завершён","cancelled":"Отменён"}.get(order_row["status"],order_row["status"]),rub(order_row["total_kop"]/100)])
     @staticmethod
     def fill_rows(table,data):

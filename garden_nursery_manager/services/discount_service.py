@@ -21,7 +21,7 @@ def discount_amount(base_kop: int, kind: str | None, value: object, max_percent:
     if kind in (None, "", "none"):
         return 0
     amount = to_decimal(value)
-    if amount < 0:
+    if not amount.is_finite() or amount < 0:
         raise ValueError("Скидка не может быть отрицательной")
     if kind == "percent":
         if amount > max_percent:
@@ -42,7 +42,7 @@ def calculate_order(lines: list[dict], order_discount_type: str | None = None,
     calculated: list[LineTotal] = []
     for line in lines:
         qty = to_decimal(line["qty"])
-        if qty <= 0:
+        if not qty.is_finite() or qty <= 0:
             raise ValueError("Количество должно быть больше нуля")
         unit = int(line["unit_price_kop"])
         gross = _round(qty * unit)

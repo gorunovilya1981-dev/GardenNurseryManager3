@@ -1,7 +1,7 @@
 import pytest
 from garden_nursery_manager.services.order_service import OrderService
 from garden_nursery_manager.services.quick_sale import quick_sale
-from garden_nursery_manager.services.source_report import sources_report
+from garden_nursery_manager.services.source_report import sources_report, sales_summary
 from tests.helpers import full_database as database
 
 
@@ -83,4 +83,32 @@ def test_sources_report_counts_only_shipped_orders_by_year_and_legacy_sales(tmp_
     legacy = rows["Без заказа (прежние продажи)"]
     assert legacy[1:] == [0, 0.0, 1, 600.0]
     assert [r[0] for r in sources_report(conn, 2026)][0] == "Telegram"
+    conn.close()
+
+
+def test_financial_summary_uses_order_totals_and_excludes_cancelled_sales(tmp_path):
+    from decimal import Decimal
+    conn = database(tmp_path)
+    service = OrderService(conn)
+    oid = service.create()
+    item = {"plant_id": 1, "name": "Пион", "qty": 1, "unit_price_kop": 20000,
+            "unit_cost_kop": 10000, "discount_type": "percent", "discount_value": 10}
+    service.add_item(oid, item)
+    service.add_item(oid, item)
+    service.update_header(oid, None, {}, delivery_cost_kop=1000, discount_type="fixed", discount_value="10.01")
+    for target in ("confirmed", "assembled", "shipped"):
+        service.transition(oid, target)
+    cancelled = service.create()
+    service.add_item(cancelled, item)
+    for target in ("confirmed", "assembled", "shipped", "cancelled"):
+        service.transition(cancelled, target)
+    draft = service.create()
+    service.add_item(draft, item)
+    conn.execute("INSERT INTO moves(plant_id,kind,qty,cost,price,cost_kop,price_kop,created_at_utc) "
+                 "VALUES(1,'SALE',1,5,20,500,2000,CURRENT_TIMESTAMP)")
+    conn.commit()
+    summary = sales_summary(conn)
+    assert summary["sold_today"] == 3
+    assert summary["revenue_today"] == summary["revenue_month"] == Decimal("379.99")
+    assert summary["profit_today"] == summary["profit_month"] == Decimal("174.99")
     conn.close()

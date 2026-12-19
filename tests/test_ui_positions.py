@@ -99,6 +99,22 @@ def test_order_editor_sets_source_and_contact_even_after_shipment(window):
     assert tuple(window.db.c.execute("SELECT source, contact FROM orders WHERE id=?", (draft,)).fetchone()) == ("Max", "max.ru/u/nick")
 
 
+def test_personal_discount_uses_limit_and_does_not_follow_previous_customer(window):
+    from garden_nursery_manager.services.customer_service import CustomerService
+    from garden_nursery_manager.services.settings_service import SettingsService
+    customers = CustomerService(window.db.c)
+    cid = customers.save({"full_name": "Покупатель", "phone": "+70000000000", "personal_discount_pct": 70})
+    SettingsService(window.db.c).set("max_discount_percent", 60)
+    service = OrderService(window.db.c)
+    editor = OrderEditor(window.db.c, service, service.create())
+    editor.customer.setCurrentIndex(editor.customer.findData(cid))
+    assert editor.dtype.currentData() == "percent"
+    assert editor.discount_value.value() == 60
+    editor.customer.setCurrentIndex(0)
+    assert editor.dtype.currentData() is None
+    assert editor.discount_value.value() == 0
+
+
 def test_import_positions_button_adds_cards(window, tmp_path, monkeypatch):
     wb = Workbook()
     ws = wb.active

@@ -37,7 +37,7 @@ class StockService:
             self.conn.execute(f"RELEASE {name}")
 
     def reserve(self, order_id: int, allow_negative: bool = False) -> None:
-        """Резервирует позиции заказа; дефицит требует явного разрешения."""
+        """Резервирует позиции заказа в пределах доступного остатка."""
         with self._transaction():
             items = self.conn.execute(
                 "SELECT plant_id,SUM(qty) qty FROM order_items "
@@ -54,7 +54,7 @@ class StockService:
                 if plant is None:
                     raise ValueError("Растение из заказа больше не существует")
                 available = int(plant["qty"] or 0) - int(plant["qty_reserved"] or 0)
-                if needed > available and not allow_negative:
+                if needed > available:
                     raise ValueError(
                         f"Недостаточно остатка: доступно {available}, требуется {needed}"
                     )
