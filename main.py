@@ -13,7 +13,7 @@ from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
 from garden_nursery_manager.services.plant_import import import_plants
 from garden_nursery_manager.services.position_import import import_positions
-from garden_nursery_manager.services.position_service import get_or_create_species, species_name as lookup_species_name
+from garden_nursery_manager.services.position_service import ensure_unique_position, position_key, get_or_create_species, species_name as lookup_species_name
 from garden_nursery_manager.services.quick_sale import quick_sale
 from garden_nursery_manager.services.source_report import sources_report
 from garden_nursery_manager.domain import FORMS, POSITION_STATUSES, SOURCES
@@ -76,10 +76,14 @@ class DBStore:
         try:
             with self.c:
                 plant_id=i
+                if not i:
+                    ensure_unique_position(self.c, d[1], d[7])
                 if i:
                     current=self.get(i)
                     if current is None:
                         raise ValueError("Растение не найдено")
+                    if position_key(current["name"], current["pot"]) != position_key(d[1], d[7]):
+                        ensure_unique_position(self.c, d[1], d[7], i)
                     if initial_stock_quantity(d[8]) != int(current["qty"] or 0):
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
