@@ -16,7 +16,7 @@ class AddItemDialog(QDialog):
     def __init__(self,conn,parent=None):
         super().__init__(parent); self.setWindowTitle("Позиция заказа"); self.resize(430,300); self.conn=conn
         root=QVBoxLayout(self); form=QFormLayout(); root.addLayout(form)
-        self.plant=QComboBox(); self.plants=conn.execute("SELECT id,sku,name,pot,qty,cost,price FROM plants ORDER BY name").fetchall()
+        self.plant=QComboBox(); self.plants=conn.execute("SELECT id,sku,name,pot,qty,cost,price FROM plants WHERE is_archived=0 ORDER BY name").fetchall()
         self.plant.addItem("Свободная строка / услуга",None)
         for p in self.plants:self.plant.addItem(f'{p["name"]} • остаток {p["qty"]}',p["id"])
         self.name=QLineEdit(); self.sku=QLineEdit(); self.pot=QLineEdit()
