@@ -7,8 +7,8 @@ TOKEN = "vk1.a.secret-token"
 
 
 class FakeResponse:
-    def __init__(self, payload):
-        self.payload = payload
+    def __init__(self, payload, status=200):
+        self.payload, self.status_code = payload, status
 
     def json(self):
         if isinstance(self.payload, ValueError):
@@ -27,11 +27,22 @@ class FakeSession:
         item = self.routes[key].pop(0)
         if isinstance(item, Exception) and not isinstance(item, ValueError):
             raise item
-        return FakeResponse(item)
+        return item if isinstance(item, FakeResponse) else FakeResponse(item)
 
     def keys(self):
         return [c["key"] for c in self.calls]
 
+
+def test_server_error_during_wall_post_is_unknown_and_errors_hide_token():
+    session = FakeSession({"wall.post": [FakeResponse({"error": {"error_code": 1}}, 503),
+                                         {"error": {"error_code": 5, "error_msg": TOKEN}}]})
+    publisher = VkPublisher(TOKEN, "123", session)
+    with pytest.raises(PublishError) as exc:
+        publisher.publish("текст", [], "g")
+    assert exc.value.unknown
+    with pytest.raises(PublishError) as exc:
+        publisher.publish("текст", [], "g")
+    assert TOKEN not in str(exc.value)
 
 def photo_file(tmp_path, name="mint.jpg"):
     path = tmp_path / name

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 
 from .schema import SCHEMA_VERSION, NEW_TABLES, INDEXES
+from ..services.backup_service import create_backup
 
 log = logging.getLogger(__name__)
 
@@ -20,17 +20,10 @@ def _add_column(conn: sqlite3.Connection, table: str, name: str, declaration: st
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
 
 
-def _backup(conn: sqlite3.Connection, db_path: Path) -> Path:
-    """Создаёт согласованную SQLite-копию до изменения схемы."""
-    folder = db_path.parent.parent / "backups"
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"pre_migration_{datetime.now():%Y%m%d_%H%M%S_%f}.sqlite3"
-    dest = sqlite3.connect(target)
-    try:
-        conn.backup(dest)
-    finally:
-        dest.close()
-    return target
+def _backup(db_path: Path) -> Path:
+    """Создаёт проверенную копию базы и фотографий до изменения схемы."""
+    data_directory = db_path.parent.parent
+    return create_backup(db_path, data_directory / "backups", data_directory / "photos", pre_migration=True)
 
 
 def _migrate_0_to_1(conn: sqlite3.Connection) -> None:
@@ -134,7 +127,9 @@ def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     if version == SCHEMA_VERSION:
         return None
 
-    backup_path = _backup(conn, path)
+    if conn.in_transaction:
+        raise ValueError("Перед миграцией необходимо завершить текущую транзакцию базы")
+    backup_path = _backup(path)
     migrations = {
         0: _migrate_0_to_1,
         1: _migrate_1_to_2,

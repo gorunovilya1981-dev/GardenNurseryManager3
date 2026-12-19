@@ -10,6 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import main
+from tests.helpers import wait_for_delivery
 from garden_nursery_manager.services.platform_settings import MAX_TOKEN, load_max_settings
 from garden_nursery_manager.services.publisher import PublishError, PublishResult
 from garden_nursery_manager.services.secret_store import MemorySecretStore
@@ -120,12 +121,14 @@ def test_automatic_publication_to_max_and_no_double_send(window):
     configure(window, page)
     select_platform(page, "max")
     page.publish_selected()
+    wait_for_delivery(page)
     assert FakeMax.created[-1] == ("max-token", "-72012345678901", "https://platform-api2.max.ru", "")
     assert FakeMax.calls[0][0] == "Продажа мяты"
     row = next(r for r in page.deliveries_model.rows if r["platform"] == "max")
     assert (row["status_label"], row["detail"]) == ("Опубликовано", "https://max.ru/c/p/1") and "Max" in page.posts_model.rows[0]["status_label"]
     select_platform(page, "max")
     page.publish_selected()
+    wait_for_delivery(page)
     assert len(FakeMax.calls) == 1 and "Уже опубликовано" in window.messages[-1][2]
 
 
@@ -135,9 +138,11 @@ def test_failed_max_publication_can_be_retried_and_uses_the_same_guid(window):
     FakeMax.outcomes = [PublishError("Max ещё обрабатывает фото: повторите отправку через минуту")]
     select_platform(page, "max")
     page.publish_selected()
+    wait_for_delivery(page)
     assert window.messages[-1][0] == "warning" and "обрабатывает фото" in window.messages[-1][2]
     select_platform(page, "max")
     page.publish_selected()
+    wait_for_delivery(page)
     assert FakeMax.calls[0][2] == FakeMax.calls[1][2]
     assert next(r for r in page.deliveries_model.rows if r["platform"] == "max")["status_label"] == "Опубликовано"
 
@@ -191,4 +196,5 @@ def test_publish_everywhere_includes_max_and_isolates_failures(window):
     configure(window, page)
     FakeMax.outcomes = [PublishError("нет прав")]
     page.publish_everywhere()
+    wait_for_delivery(page)
     assert "Max: ошибка — нет прав" in window.messages[-1][2]

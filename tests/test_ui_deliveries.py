@@ -10,6 +10,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 import main
+from tests.helpers import wait_for_delivery
 from garden_nursery_manager.services.platform_settings import VK_TOKEN, load_vk_settings
 from garden_nursery_manager.services.publisher import PublishError, PublishResult
 from garden_nursery_manager.services.secret_store import MemorySecretStore
@@ -112,6 +113,7 @@ def test_api_publish_to_vk_with_token_and_no_double_send(window):
     page, post_id = approved_post(window, "Продажа мяты")
     select_platform(page, "vk")
     page.publish_selected()
+    wait_for_delivery(page)
     assert "не настроена" in window.messages[-1][2] and not FakeVk.calls
     page.secrets.set(VK_TOKEN, "tok")
     page.refresh_deliveries()
@@ -119,12 +121,14 @@ def test_api_publish_to_vk_with_token_and_no_double_send(window):
     assert row["mode_label"] == "автоматически"
     select_platform(page, "vk")
     page.publish_selected()
+    wait_for_delivery(page)
     assert FakeVk.calls[0][:3] == ("tok", "163525039", "Продажа мяты")
     row = next(r for r in page.deliveries_model.rows if r["platform"] == "vk")
     assert (row["status_label"], row["detail"]) == ("Опубликовано", "https://vk.ru/wall-163525039_9")
     assert window.messages[-1][0] == "information" and "опубликовано" in window.messages[-1][2]
     select_platform(page, "vk")
     page.publish_selected()
+    wait_for_delivery(page)
     assert len(FakeVk.calls) == 1 and "Уже опубликовано" in window.messages[-1][2]
     assert "VK" in page.posts_model.rows[0]["status_label"]
 
@@ -136,14 +140,17 @@ def test_failure_is_shown_and_unknown_result_needs_a_second_confirmation(window)
     FakeVk.outcomes = [PublishError("нет прав wall"), PublishError("связь оборвалась", unknown=True)]
     select_platform(page, "vk")
     page.publish_selected()
+    wait_for_delivery(page)
     assert window.messages[-1][0] == "warning" and "нет прав wall" in window.messages[-1][2]
     assert next(r for r in page.deliveries_model.rows if r["platform"] == "vk")["status_label"] == "Ошибка"
     select_platform(page, "vk")
     page.publish_selected()
+    wait_for_delivery(page)
     row = next(r for r in page.deliveries_model.rows if r["platform"] == "vk")
     assert row["status_label"] == "Результат неизвестен" and "оборвалась" in row["detail"]
     select_platform(page, "vk")
     page.publish_selected()  # вопрос о повторе подтверждён: уходит с тем же guid
+    wait_for_delivery(page)
     assert FakeVk.calls[2][4] == FakeVk.calls[1][4] == FakeVk.calls[0][4]
     assert next(r for r in page.deliveries_model.rows if r["platform"] == "vk")["status_label"] == "Опубликовано"
 
@@ -151,11 +158,14 @@ def test_failure_is_shown_and_unknown_result_needs_a_second_confirmation(window)
 def test_publish_everywhere_reports_only_configured_platforms(window):
     page, post_id = approved_post(window)
     page.publish_everywhere()
+    wait_for_delivery(page)
     assert "не настроена ни для одной" in window.messages[-1][2]
     page.secrets.set(VK_TOKEN, "tok")
     page.publish_everywhere()
+    wait_for_delivery(page)
     assert "VK: опубликовано" in window.messages[-1][2] and "Подготовить вручную" in window.messages[-1][2]
     page.publish_everywhere()
+    wait_for_delivery(page)
     assert "пропущено" in window.messages[-1][2] and len(FakeVk.calls) == 1
 
 
@@ -166,6 +176,37 @@ def test_reopen_is_refused_after_publication(window, monkeypatch):
     page.mark_published()
     page.reopen()
     assert "уже отправлена" in window.messages[-1][2] and page.content.get(post_id)["status"] == "approved"
+
+
+def test_slow_publication_runs_in_background_and_disables_repeat(window, monkeypatch):
+    from threading import Event
+    started, release = Event(), Event()
+    original = FakeVk.publish
+
+    def slow_publish(publisher, text, photos, guid):
+        started.set()
+        assert release.wait(5)
+        return original(publisher, text, photos, guid)
+
+    monkeypatch.setattr(FakeVk, "publish", slow_publish)
+    page, post_id = approved_post(window)
+    page.secrets.set(VK_TOKEN, "tok")
+    page.refresh_deliveries()
+    select_platform(page, "vk")
+    page.publish_selected()
+    try:
+        assert page.delivery_in_progress and started.wait(5)
+        assert not any(button.isEnabled() for button in page.delivery_buttons.values())
+        page.publish_selected()
+        window.navigate("Склад")
+        QApplication.processEvents()
+        assert page.delivery_in_progress
+        assert not window.close()
+    finally:
+        release.set()
+        wait_for_delivery(page)
+    assert len(FakeVk.calls) == 1
+    assert "опубликовано" in window.messages[-1][2]
 
 
 def test_vk_settings_dialog_saves_group_and_token_and_checks_connection(window):

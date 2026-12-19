@@ -63,6 +63,17 @@ def publisher(routes, **kwargs):
     return MaxPublisher(TOKEN, "-72012345678901", session, sleep=delays.append, **kwargs), session, delays
 
 
+def test_upload_requires_https_and_error_hides_token(tmp_path):
+    pub, session, _ = publisher({"POST /uploads": [ok({"url": "http://iu.oneme.ru/upload"})]})
+    with pytest.raises(PublishError, match="небезопасный"):
+        pub.publish("текст", [photo(tmp_path)], "g")
+    assert session.keys() == ["POST /uploads"]
+    pub, _, _ = publisher({"POST /messages": [FakeResponse({"message": TOKEN}, 403)]})
+    with pytest.raises(PublishError) as exc:
+        pub.publish("текст", [], "g")
+    assert TOKEN not in str(exc.value)
+
+
 def test_text_only_post_uses_header_token_and_channel_id():
     pub, session, _ = publisher({"POST /messages": [sent("mid.77", "https://max.ru/c/p/77")]})
     result = pub.publish("Всем привет!", [], "g")

@@ -10,8 +10,8 @@ TOKEN = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
 
 
 class FakeResponse:
-    def __init__(self, payload):
-        self.payload = payload
+    def __init__(self, payload, status=200):
+        self.payload, self.status_code = payload, status
 
     def json(self):
         if isinstance(self.payload, ValueError):
@@ -29,11 +29,17 @@ class FakeSession:
         item = self.routes[method].pop(0)
         if isinstance(item, Exception) and not isinstance(item, ValueError):
             raise item
-        return FakeResponse(item)
+        return item if isinstance(item, FakeResponse) else FakeResponse(item)
 
     def methods(self):
         return [c["method"] for c in self.calls]
 
+
+def test_server_error_during_send_is_unknown():
+    session = FakeSession({"sendMessage": [FakeResponse({"ok": False, "error_code": 500}, 500)]})
+    with pytest.raises(PublishError) as exc:
+        TelegramPublisher(TOKEN, "@garden_channel", session).publish("текст", [], "g")
+    assert exc.value.unknown
 
 def ok(result):
     return {"ok": True, "result": result}
