@@ -28,9 +28,7 @@ class CustomersPage(QWidget):
             try:
                 data=dlg.data(); duplicates=self.service.find_duplicates(data["phone"])
                 if duplicates and QMessageBox.question(self,"Возможный дубль",f"Найдено совпадений по телефону: {len(duplicates)}. Всё равно сохранить?")!=QMessageBox.StandardButton.Yes:return
-                addresses=data.pop("addresses")
-                customer_id=self.service.save(data)
-                self.service.replace_addresses(customer_id, addresses)
+                self.service.save(data)
                 self.refresh()
             except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
     def edit(self):
@@ -40,9 +38,7 @@ class CustomersPage(QWidget):
         if dlg.exec():
             try:
                 data=dlg.data()
-                addresses=data.pop("addresses")
                 self.service.save(data,row["id"])
-                self.service.replace_addresses(row["id"], addresses)
                 self.refresh()
             except Exception as exc: QMessageBox.warning(self,"Ошибка",str(exc))
     def open_orders(self):
