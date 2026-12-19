@@ -58,3 +58,44 @@ def test_archived_position_cannot_be_added_or_confirmed(tmp_path):
  assert s.get_order(oid)["status"]=="draft"
  assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==0
  c.close()
+
+
+def test_order_discount_uses_settings_and_preserves_history(tmp_path):
+ import pytest
+ from garden_nursery_manager.services.settings_service import SettingsService
+ c = database(tmp_path); s = OrderService(c); settings = SettingsService(c)
+ oid = s.create()
+ item = {"plant_id": 1, "name": "Пион", "qty": 1, "unit_price_kop": 10000,
+         "discount_type": "percent", "discount_value": 60}
+ settings.set("max_discount_percent", 75)
+ s.add_item(oid, item)
+ s.update_header(oid, None, {}, discount_type="percent", discount_value=25)
+ assert s.get_order(oid)["total_kop"] == 3000
+ for target in ("confirmed", "assembled", "shipped"):
+  s.transition(oid, target)
+ settings.set("max_discount_percent", 0)
+ with pytest.raises(ValueError, match="редактировать"):
+  s.recalculate(oid, "percent", 0)
+ assert s.get_order(oid)["total_kop"] == 3000
+ draft = s.create()
+ with pytest.raises(ValueError, match="0%"):
+  s.add_item(draft, item)
+ assert not s.get_items(draft)
+ c.close()
+
+
+def test_order_keeps_customer_snapshot_and_searches_contact(tmp_path):
+ from garden_nursery_manager.services.customer_service import CustomerService
+ c = database(tmp_path); s = OrderService(c); customers = CustomerService(c)
+ cid = customers.save({"full_name": "Первый", "phone": "+70000000000"})
+ oid = s.create(cid)
+ s.update_header(oid, cid, {}, address="Старый адрес")
+ customers.save({"full_name": "Новый", "phone": "+71111111111"}, cid)
+ assert s.list_orders("Первый")[0]["customer_name"] == "Первый"
+ assert s.list_orders("Новый")[0]["customer_name"] == "Первый"
+ s.update_header(oid, cid, {}, address="Старый адрес")
+ assert s.get_order(oid)["customer_snapshot_json"].find("Первый") >= 0
+ anonymous = s.create()
+ s.set_source(anonymous, "Telegram", "@buyer")
+ assert s.list_orders("@buyer")[0]["customer_name"] == "@buyer"
+ c.close()

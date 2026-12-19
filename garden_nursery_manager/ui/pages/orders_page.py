@@ -1,10 +1,12 @@
 """Страница заказов и редактор документа."""
+import json
 import sqlite3
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QComboBox,
     QPushButton,QTableView,QHeaderView,QMessageBox,QDialog,QDialogButtonBox,QDoubleSpinBox,
     QSpinBox,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
 from ...services.order_service import OrderService,TRANSITIONS
 from ...services.money_service import rub, to_kopecks
+from ...services.settings_service import SettingsService
 from ...printing.order_print import OrderPrintService
 from ...domain import SOURCES, DEFAULT_SOURCE
 from ..widgets.table_model import RecordsModel
@@ -51,7 +53,9 @@ class OrderEditor(QDialog):
         order=service.get_order(order_id); self.status=order["status"]
         form=QFormLayout(); root.addLayout(form)
         self.customer=QComboBox(); self.customer.addItem("Без покупателя",None)
-        self.customers=conn.execute("SELECT * FROM customers WHERE is_archived=0 ORDER BY full_name").fetchall()
+        self.original_customer_id=order["customer_id"]
+        self.original_snapshot=json.loads(order["customer_snapshot_json"] or "{}")
+        self.customers=conn.execute("SELECT * FROM customers WHERE is_archived=0 OR id=? ORDER BY full_name", (self.original_customer_id,)).fetchall()
         for c in self.customers:self.customer.addItem(c["full_name"]+" • "+c["phone"],c["id"])
         self.customer.setCurrentIndex(max(0,self.customer.findData(order["customer_id"])))
         self.address=QComboBox(); self.address.setEditable(True); self.address.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -68,14 +72,12 @@ class OrderEditor(QDialog):
         self.customer.currentIndexChanged.connect(self.apply_customer_discount)
         self.customer.currentIndexChanged.connect(self.populate_customer_addresses)
         self.populate_customer_addresses(self.customer.currentIndex(), order["address_text"] or "")
-        if self.status == "draft" and not order["order_discount_type"]:
-            self.apply_customer_discount(self.customer.currentIndex())
         form.addRow("Покупатель",self.customer); form.addRow("Адрес доставки",self.address); form.addRow("Менеджер",self.manager)
         form.addRow("Источник",self.source); form.addRow("Контакт (ник / ссылка)",self.contact)
         form.addRow("Доставка, ₽",self.delivery); form.addRow("Скидка на заказ",self.dtype); form.addRow("Значение скидки",self.discount_value)
         form.addRow("Комментарий клиенту",self.comment); form.addRow("Внутренняя заметка",self.internal)
         group=QGroupBox("Позиции"); gl=QVBoxLayout(group)
-        self.model=RecordsModel([("name_snapshot","Наименование"),("qty","Кол-во"),("unit_price_kop","Цена, коп."),("line_discount_kop","Скидка, коп."),("line_net_kop","Итого, коп.")])
+        self.model=RecordsModel([("name_snapshot","Наименование"),("qty","Кол-во"),("unit_price_kop","Цена, коп."),("discount_kop","Скидка, коп."),("total_kop","Итого, коп.")])
         self.table=QTableView(); self.table.setModel(self.model); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setStretchLastSection(False); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); gl.addWidget(self.table)
         actions=QHBoxLayout(); add=QPushButton("Добавить позицию"); remove=QPushButton("Удалить позицию"); actions.addWidget(add); actions.addWidget(remove); actions.addStretch(); gl.addLayout(actions); root.addWidget(group,1)
         add.clicked.connect(self.add_item); remove.clicked.connect(self.remove_item)
@@ -93,7 +95,7 @@ class OrderEditor(QDialog):
             rows = self.conn.execute("SELECT address FROM customer_addresses WHERE customer_id=? ORDER BY is_primary DESC,id", (customer_id,)).fetchall()
             for row in rows:
                 self.address.addItem(row["address"])
-        if current:
+        if initial_address is not None:
             self.address.setCurrentText(current)
         elif self.address.count():
             self.address.setCurrentIndex(0)
@@ -103,12 +105,19 @@ class OrderEditor(QDialog):
     def apply_customer_discount(self, _index):
         customer_id = self.customer.currentData()
         customer = next((x for x in self.customers if x["id"] == customer_id), None)
-        if customer and float(customer["personal_discount_pct"] or 0) > 0:
-            self.dtype.setCurrentIndex(max(0, self.dtype.findData("percent")))
-            self.discount_value.setValue(float(customer["personal_discount_pct"]))
+        personal = float(customer["personal_discount_pct"] or 0) if customer else 0
+        maximum = float(SettingsService(self.conn).max_discount_percent())
+        self.dtype.setCurrentIndex(self.dtype.findData("percent") if personal else 0)
+        self.discount_value.setValue(min(personal, maximum))
+        self.discount_value.setToolTip(f"Персональная скидка {personal:g}% ограничена настройкой {maximum:g}%"
+                                       if personal > maximum else "")
 
     def refresh_items(self):
-        rows=self.service.get_items(self.order_id); self.model.set_rows([dict(x) for x in rows])
+        rows=self.service.get_items(self.order_id)
+        self.model.set_rows([dict(row) | {
+            "discount_kop": row["line_discount_kop"] + row["allocated_order_discount_kop"],
+            "total_kop": row["line_net_kop"] - row["allocated_order_discount_kop"],
+        } for row in rows])
         order=self.service.get_order(self.order_id); self.total.setText("Итого: "+rub((order["total_kop"] or 0)/100))
     def add_item(self):
         dlg=AddItemDialog(self.conn,self)
@@ -128,6 +137,8 @@ class OrderEditor(QDialog):
                 self.service.set_source(self.order_id,self.source.currentText(),self.contact.text()); self.accept(); return
             cid=self.customer.currentData(); c=next((x for x in self.customers if x["id"]==cid),None)
             snapshot={"full_name":c["full_name"],"phone":c["phone"],"email":c["email"],"inn":c["inn"]} if c else {}
+            if cid == self.original_customer_id:
+                snapshot.update(self.original_snapshot)
             self.service.update_header(self.order_id,cid,snapshot,self.address.currentText().strip(),self.comment.text().strip(),
                 self.internal.text().strip(),self.manager.text().strip(),to_kopecks(self.delivery.value()),
                 self.dtype.currentData(),self.discount_value.value(),
@@ -170,10 +181,13 @@ class OrdersPage(QWidget):
             self.search.setPlaceholderText("Поиск по номеру или покупателю…")
         self.model.set_rows([dict(x)|{"status_label":STATUS.get(x["status"],x["status"]),"payment_status":PAY.get(x["payment_status"],x["payment_status"]),"total_label":rub((x["total_kop"] or 0)/100)} for x in rows])
     def create_order(self):
-        customer=self.conn.execute("SELECT * FROM customers WHERE is_archived=0 ORDER BY id DESC LIMIT 1").fetchone()
-        snapshot={"full_name":customer["full_name"],"phone":customer["phone"]} if customer else {}
+        customer=self.conn.execute("SELECT * FROM customers WHERE is_archived=0 AND id=?", (self.customer_filter_id,)).fetchone()
+        snapshot={key: customer[key] for key in ("full_name", "phone", "email", "inn")} if customer else {}
         oid=self.service.create(customer["id"] if customer else None,snapshot)
         dlg=OrderEditor(self.conn,self.service,oid,self)
+        if customer:
+            dlg.apply_customer_discount(dlg.customer.currentIndex())
+            dlg.populate_customer_addresses(dlg.customer.currentIndex())
         if dlg.exec()!=QDialog.DialogCode.Accepted:
             try:self.service.delete_draft(oid)
             except (ValueError, sqlite3.Error) as exc:
@@ -211,20 +225,11 @@ class OrdersPage(QWidget):
         labels=[STATUS[x] for x in options]; choice,ok=QInputDialog.getItem(self,"Изменить статус","Новый статус:",labels,0,False)
         if not ok:return
         target=options[labels.index(choice)]; reason=""
-        if target=="confirmed":
-            # При нехватке остатка пользователь может отдельно подтвердить отрицательный остаток.
-            try:self.service.transition(row["id"],target)
-            except ValueError as exc:
-                if "Недостаточно" not in str(exc) or QMessageBox.question(self,"Недостаточно остатка",str(exc)+"\nРазрешить подтверждение с отрицательным доступным остатком?")!=QMessageBox.StandardButton.Yes:
-                    QMessageBox.warning(self,"Заказ не подтверждён",str(exc)); return
-                try:self.service.transition(row["id"],target,allow_negative=True)
-                except Exception as retry_exc:QMessageBox.warning(self,"Ошибка подтверждения",str(retry_exc)); return
-        else:
-            if target=="cancelled":
-                reason,ok=QInputDialog.getText(self,"Отмена заказа","Причина отмены:")
-                if not ok:return
-            try:self.service.transition(row["id"],target,reason=reason)
-            except Exception as exc:QMessageBox.warning(self,"Ошибка перехода",str(exc)); return
+        if target=="cancelled":
+            reason,ok=QInputDialog.getText(self,"Отмена заказа","Причина отмены:")
+            if not ok:return
+        try:self.service.transition(row["id"],target,reason=reason)
+        except Exception as exc:QMessageBox.warning(self,"Ошибка перехода",str(exc)); return
         try:
             saved=OrderPrintService(self.conn).autosave(row["id"])
             if saved:QMessageBox.information(self,"Автосохранение PDF",f"PDF сохранён: {saved}")

@@ -13,6 +13,17 @@ def test_reservation_prevents_oversell(tmp_path):
  assert c.execute('SELECT qty_reserved FROM plants WHERE id=1').fetchone()[0]==0
 
 
+def test_legacy_allow_negative_flag_does_not_allow_overselling(tmp_path):
+ import pytest
+ c=database(tmp_path); s=OrderService(c); oid=s.create()
+ s.add_item(oid,{"plant_id":1,"name":"Пион","qty":9,"unit_price_kop":20000})
+ with pytest.raises(ValueError, match="Недостаточно"):
+  s.transition(oid,"confirmed",allow_negative=True)
+ assert s.get_order(oid)["status"]=="draft"
+ assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0]==0
+ c.close()
+
+
 def test_fractional_order_quantity_is_rejected_when_reserving(tmp_path):
  c=database(tmp_path); s=OrderService(c); oid=s.create()
  s.add_item(oid,{'plant_id':1,'name':'Пион','qty':1.5,'unit_price_kop':20000,'unit_cost_kop':10000})

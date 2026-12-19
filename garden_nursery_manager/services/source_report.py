@@ -1,8 +1,52 @@
 """Отчёт «заказы и выручка по источникам»."""
 import sqlite3
+from .money_service import from_kopecks, to_decimal, to_kopecks
 from ..domain import DEFAULT_SOURCE, LEGACY_SALES_LABEL
 
 _DONE = ("shipped", "delivered", "completed")
+
+
+def sales_summary(conn: sqlite3.Connection) -> dict:
+    """Выручка и расчётная прибыль за день и месяц по той же выборке, что отчёт по источникам."""
+    summary = {"sold_today": 0, "revenue_today": 0, "profit_today": 0,
+               "revenue_month": 0, "profit_month": 0}
+
+    def add(today, quantity, revenue, cost):
+        summary["revenue_month"] += revenue
+        summary["profit_month"] += revenue - cost
+        if today:
+            summary["sold_today"] += quantity
+            summary["revenue_today"] += revenue
+            summary["profit_today"] += revenue - cost
+
+    orders = conn.execute("""
+        SELECT o.id, o.total_kop, date(COALESCE(o.shipped_at,o.created_at))=date('now') today,
+               i.plant_id, i.qty, i.unit_cost_kop
+        FROM orders o LEFT JOIN order_items i ON i.order_id=o.id
+        WHERE o.status IN (?,?,?)
+          AND strftime('%Y-%m',COALESCE(o.shipped_at,o.created_at))=strftime('%Y-%m','now')
+        ORDER BY o.id
+    """, _DONE)
+    previous_id = None
+    for row in orders:
+        revenue = row["total_kop"] if previous_id != row["id"] else 0
+        previous_id = row["id"]
+        quantity = to_decimal(row["qty"])
+        cost = to_kopecks(quantity * from_kopecks(row["unit_cost_kop"] or 0))
+        add(row["today"], int(quantity) if row["plant_id"] is not None else 0, revenue, cost)
+
+    legacy = conn.execute("""
+        SELECT qty, price_kop, cost_kop,
+               CASE WHEN created_at_utc IS NOT NULL THEN date(created_at_utc)=date('now')
+                    ELSE date(created)=date('now','localtime') END today
+        FROM moves WHERE kind='SALE' AND order_id IS NULL AND
+             ((created_at_utc IS NOT NULL AND strftime('%Y-%m',created_at_utc)=strftime('%Y-%m','now'))
+               OR (created_at_utc IS NULL AND strftime('%Y-%m',created)=strftime('%Y-%m','now','localtime')))
+    """)
+    for row in legacy:
+        qty = row["qty"] or 0
+        add(row["today"], qty, qty * (row["price_kop"] or 0), qty * (row["cost_kop"] or 0))
+    return {key: value if key == "sold_today" else from_kopecks(value) for key, value in summary.items()}
 
 
 def sources_report(conn: sqlite3.Connection, year: int) -> list[list]:

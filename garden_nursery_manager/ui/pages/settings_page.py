@@ -39,7 +39,7 @@ class SettingsPage(QWidget):
         self.max_discount = QDoubleSpinBox()
         self.max_discount.setRange(0, 100)
         self.max_discount.setDecimals(2)
-        self.max_discount.setValue(float(self.service.get("max_discount_percent", "50") or 50))
+        self.max_discount.setValue(float(self.service.max_discount_percent()))
         form.addRow("Максимальная скидка, %", self.max_discount)
         self.autosave = QCheckBox("Автоматически сохранять PDF заказа")
         self.autosave.setChecked(self.service.get("pdf_autosave_enabled", "0") == "1")
