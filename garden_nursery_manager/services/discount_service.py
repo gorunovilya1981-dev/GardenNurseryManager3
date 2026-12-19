@@ -53,12 +53,13 @@ def calculate_order(lines: list[dict], order_discount_type: str | None = None,
     weights = [x.net_kop for x in calculated]
     allocations = [0] * len(weights)
     if subtotal and order_disc:
-        assigned = 0
-        for idx, weight in enumerate(weights):
-            part = order_disc - assigned if idx == len(weights)-1 else _round(Decimal(order_disc) * weight / subtotal)
-            part = min(part, weight)
-            allocations[idx] = part
-            assigned += part
+        # Largest remainder allocation preserves the exact total in kopecks.
+        shares = [divmod(order_disc * weight, subtotal) for weight in weights]
+        allocations = [part for part, _ in shares]
+        remaining = order_disc - sum(allocations)
+        ranked = sorted(range(len(weights)), key=lambda idx: shares[idx][1], reverse=True)
+        for idx in ranked[:remaining]:
+            allocations[idx] += 1
     result_lines = []
     for item, allocated in zip(calculated, allocations):
         result_lines.append({"line_gross_kop": item.gross_kop,
