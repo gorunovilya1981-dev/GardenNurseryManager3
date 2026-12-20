@@ -19,4 +19,6 @@ def qapp():
         app.clipboard().clear()
         app.processEvents()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        delete(app)
+        # PySide6 должен освободить собственный singleton QApplication,
+        # иначе Windows offscreen может зависнуть после отчёта pytest.
+        app.shutdown()
