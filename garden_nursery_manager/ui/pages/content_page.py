@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from PySide6.QtCore import QObject, QThread, Qt, QDate, QUrl, Signal
+from PySide6.QtCore import QThread, Qt, QDate, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -230,11 +230,15 @@ class _ConnectionCheckDialog(QDialog):
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Проверяются подключение и права на площадке…"))
-        progress = QProgressBar()
-        progress.setRange(0, 0)
-        layout.addWidget(progress)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        layout.addWidget(self.progress)
         self.worker = _ConnectionCheckWorker(publisher, token, self)
-        self.worker.finished.connect(self.accept)
+        self.worker.finished.connect(self._finish_check)
+
+    def _finish_check(self):
+        self.progress.setRange(0, 1)
+        self.accept()
 
     def reject(self):
         if not self.worker.isRunning():
@@ -243,9 +247,12 @@ class _ConnectionCheckDialog(QDialog):
     def check(self):
         self.worker.start()
         self.exec()
-        if self.worker.error:
-            raise PublishError(self.worker.error)
-        return self.worker.result
+        self.worker.wait()
+        result, error = self.worker.result, self.worker.error
+        self.deleteLater()
+        if error:
+            raise PublishError(error)
+        return result
 
 
 class VkSettingsDialog(QDialog):
@@ -420,7 +427,7 @@ class TelegramSettingsDialog(QDialog):
         self.refresh_state()
 
 
-class _FinderWorker(QObject):
+class _FinderWorker(QThread):
     done = Signal(object, str)
 
     def __init__(self, token, api_base, ca_bundle, seconds):
@@ -457,9 +464,7 @@ class ChannelFinderDialog(QDialog):
         self.worker = _FinderWorker(token, api_base, ca_bundle, seconds)
 
     def start(self):
-        self.thread = QThread(self)
-        self.worker.moveToThread(self.thread)
-        self.thread.started.connect(self.worker.run)
+        self.thread = self.worker
         self.worker.done.connect(self._finish)
         self.thread.finished.connect(self._finish_cancel)
         self.thread.start()
@@ -680,7 +685,8 @@ class ContentPage(QWidget):
         self.status_filter = QComboBox()
         for label, key in (("Активные", None), ("Черновики", "draft"), ("Утверждённые", "approved"), ("В архиве", "archived")):
             self.status_filter.addItem(label, key)
-        self.status_filter.currentIndexChanged.connect(lambda *_: (self._autosave(), self.refresh_posts()))
+        self._previous_filter = 0
+        self.status_filter.currentIndexChanged.connect(self.change_status_filter)
         new = QPushButton("＋ Новый черновик")
         new.clicked.connect(lambda: self.new_draft())
         top.addWidget(self.status_filter)
@@ -736,7 +742,17 @@ class ContentPage(QWidget):
         self.body = QPlainTextEdit()
         self.body.setPlaceholderText("Текст публикации. Нажмите «Копировать запрос», вставьте его в ИИ-сервис, а ответ верните сюда.")
         self.body.textChanged.connect(self.update_counter)
-        form.addWidget(self.body, 1)
+        self.text_tabs = QTabWidget()
+        self.text_tabs.addTab(self.body, "Общий текст")
+        self.version_edits = {}
+        for platform, label in PLATFORMS.items():
+            editor = QPlainTextEdit()
+            editor.setPlaceholderText("Оставьте пустым, чтобы использовать общий текст публикации.")
+            editor.textChanged.connect(self.update_counter)
+            self.version_edits[platform] = editor
+            self.text_tabs.addTab(editor, label)
+        self.text_tabs.currentChanged.connect(self.update_counter)
+        form.addWidget(self.text_tabs, 1)
         self.counter = QLabel()
         self.counter.setStyleSheet("color:#68776a")
         form.addWidget(self.counter)
@@ -847,9 +863,18 @@ class ContentPage(QWidget):
         return page
 
     # ---------- обновление ----------
-    def refresh(self):
-        self._autosave()  # несохранённый текст не должен теряться при обновлении списков
+    def change_status_filter(self, index):
+        if not self._autosave():
+            self.status_filter.blockSignals(True)
+            self.status_filter.setCurrentIndex(self._previous_filter)
+            self.status_filter.blockSignals(False)
+            return
+        self._previous_filter = index
         self.refresh_posts()
+
+    def refresh(self):
+        if self._autosave():
+            self.refresh_posts()
         self.refresh_calendar()
         self.refresh_passports()
 
@@ -866,6 +891,8 @@ class ContentPage(QWidget):
             if sent:
                 row["status_label"] += " • " + ", ".join(sent)
             row["preview"] = (row["body"] or "").replace("\n", " ")[:70]
+        selection = self.posts_table.selectionModel()
+        selection.blockSignals(True)
         self.posts_model.set_rows(rows)
         index = next((i for i, row in enumerate(rows) if row["id"] == self.current_id), None)
         if index is None:
@@ -873,6 +900,9 @@ class ContentPage(QWidget):
             self.set_editor_state(None)
         else:
             self.posts_table.selectRow(index)
+        selection.blockSignals(False)
+        if index is not None:
+            self.load_selected()
 
     def refresh_calendar(self):
         overview = week_overview(self.conn, self.week_day)
@@ -916,6 +946,8 @@ class ContentPage(QWidget):
         for widget in (self.date_edit, self.no_date, self.topic, self.plants_button, self.photos_add, self.photos_remove):
             widget.setEnabled(draft)
         self.body.setReadOnly(not draft)
+        for editor in self.version_edits.values():
+            editor.setReadOnly(not draft)
         enabled = {"copy": draft, "show": draft, "paste": draft, "save": draft, "approve": draft,
                    "reopen": has and post["status"] == "approved", "archive": has and post["status"] != "archived",
                    "delete": draft}
@@ -928,6 +960,8 @@ class ContentPage(QWidget):
             self.body.blockSignals(True)
             self.body.clear()
             self.body.blockSignals(False)
+            for editor in self.version_edits.values():
+                editor.clear()
             self.topic.clear()
             self.update_plants_label()
             self.update_photos_list()
@@ -937,8 +971,13 @@ class ContentPage(QWidget):
         row = _selected(self.posts_table, self.posts_model)
         if row is None:
             return
-        if self.current_id not in (None, row["id"]):
-            self._autosave()  # в редакторе ещё предыдущая публикация
+        if self.current_id not in (None, row["id"]) and not self._autosave():
+            index = next(i for i, item in enumerate(self.posts_model.rows) if item["id"] == self.current_id)
+            selection = self.posts_table.selectionModel()
+            selection.blockSignals(True)
+            self.posts_table.selectRow(index)
+            selection.blockSignals(False)
+            return
         post = self.content.get(row["id"])
         self.current_id, self.current_kind = post["id"], post["kind"]
         self.header_label.setText(f"Публикация №{post['id']} • {POST_KINDS[post['kind']]} • {POST_STATUSES[post['status']]}")
@@ -949,12 +988,14 @@ class ContentPage(QWidget):
         self.topic.setText(post["topic"] or "")
         self.editor_plants, self.editor_photos = list(post["plant_ids"]), list(post["photos"])
         self.body.setPlainText(post["body"] or "")
+        for platform, editor in self.version_edits.items():
+            editor.setPlainText(post["versions"].get(platform, ""))
         self.update_plants_label()
         self.update_photos_list()
         self.set_editor_state(post)
 
-    def update_counter(self):
-        n = len(self.body.toPlainText())
+    def update_counter(self, *_):
+        n = len(self.text_tabs.currentWidget().toPlainText()) if hasattr(self, "text_tabs") else 0
         note = " • длиннее 1024: в Telegram уйдёт отдельным сообщением" if n > 1024 else ""
         self.counter.setText(f"{n} знаков{note}")
 
@@ -972,19 +1013,25 @@ class ContentPage(QWidget):
             self.photos_list.addItem(Path(path).name)
 
     def new_draft(self, day: date | None = None):
-        self._autosave()
+        if not self._autosave():
+            return
         dialog = NewDraftDialog(self, day)
         if not dialog.exec():
             return
         kind, plan_date, topic = dialog.values()
         try:
-            self.current_id = self.content.create(kind, plan_date, topic=topic)
+            post_id = self.content.create(kind, plan_date, topic=topic)
         except ValueError as exc:
             QMessageBox.warning(self, "Черновик не создан", str(exc))
             return
+        self.current_id = post_id
+        self.status_filter.blockSignals(True)
         self.status_filter.setCurrentIndex(0)
+        self.status_filter.blockSignals(False)
+        self._previous_filter = 0
         self.tabs.setCurrentIndex(0)
-        self.refresh()
+        self.refresh_posts()
+        self.refresh_calendar()
 
     def choose_plants(self):
         dialog = PlantsPickerDialog(self.conn, self.editor_plants, self)
@@ -1023,7 +1070,12 @@ class ContentPage(QWidget):
 
     def _prompt_text(self):
         try:
-            return build_prompt(self.conn, self.current_kind, self.editor_plants, self.topic.text(), load_content_settings(self.conn))
+            prompt = build_prompt(self.conn, self.current_kind, self.editor_plants, self.topic.text(), load_content_settings(self.conn))
+            for platform, editor in self.version_edits.items():
+                if editor is self.text_tabs.currentWidget():
+                    prompt += f"\nПодготовь версию публикации для площадки {PLATFORMS[platform]}."
+                    break
+            return prompt
         except ValueError as exc:
             QMessageBox.warning(self, "Запрос не собран", str(exc))
             return None
@@ -1045,30 +1097,34 @@ class ContentPage(QWidget):
         if not text:
             QMessageBox.warning(self, "Буфер обмена", "В буфере обмена нет текста")
             return
-        if self.body.toPlainText().strip() and QMessageBox.question(self, "Заменить текст", "Заменить текущий текст публикации?") != QMessageBox.StandardButton.Yes:
+        editor = self.text_tabs.currentWidget()
+        if editor.toPlainText().strip() and QMessageBox.question(self, "Заменить текст", "Заменить текущий текст публикации?") != QMessageBox.StandardButton.Yes:
             return
-        self.body.setPlainText(text)
+        editor.setPlainText(text)
 
     def _write_editor(self):
         self.content.update(self.current_id, body=self.body.toPlainText(),
                             plan_date=None if self.no_date.isChecked() else self.date_edit.date().toString("yyyy-MM-dd"),
-                            plant_ids=self.editor_plants, photos=self.editor_photos, topic=self.topic.text())
+                            plant_ids=self.editor_plants, photos=self.editor_photos, topic=self.topic.text(),
+                            versions={platform: editor.toPlainText() for platform, editor in self.version_edits.items()})
 
     def _autosave(self):
-        """Тихо сохраняет редактируемый черновик; ошибки проверки не мешают переходу."""
+        """Сохраняет черновик перед сменой редактора; при ошибке оставляет его открытым."""
         if self.current_id is None or not self.buttons["save"].isEnabled():
-            return
+            return True
         try:
             self._write_editor()
-        except ValueError:
-            pass
+        except (ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Не сохранено", str(exc))
+            return False
+        return True
 
     def save_current(self, *_):
         if self.current_id is None:
             return False
         try:
             self._write_editor()
-        except ValueError as exc:
+        except (ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Не сохранено", str(exc))
             return False
         self.refresh()
@@ -1082,8 +1138,8 @@ class ContentPage(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "Действие невозможно", str(exc))
             return
-        self.refresh()
-        self.load_selected()
+        self.refresh_posts()
+        self.refresh_calendar()
 
     def approve(self):
         if self.save_current():
@@ -1094,7 +1150,8 @@ class ContentPage(QWidget):
 
     def archive(self):
         if self.current_id and QMessageBox.question(self, "В архив", "Отправить публикацию в архив?") == QMessageBox.StandardButton.Yes:
-            self._transition(self.content.archive)
+            if self._autosave():
+                self._transition(self.content.archive)
 
     def delete(self):
         if self.current_id and QMessageBox.question(self, "Удаление", "Удалить черновик без возможности восстановления?") == QMessageBox.StandardButton.Yes:
@@ -1165,12 +1222,13 @@ class ContentPage(QWidget):
 
     def _delivery_finished(self):
         worker = self._delivery_worker
+        worker.wait()
         self._delivery_worker = None
         self.delivery_progress.clear()
         self.delivery_progress.hide()
-        self._autosave()
+        if self._autosave():
+            self.refresh_posts()
         self.set_delivery_state(self.delivery_post_id)
-        self.refresh_posts()
         if worker.error:
             QMessageBox.warning(self, "Не отправлено", worker.error)
         elif worker.platform:
@@ -1265,7 +1323,7 @@ class ContentPage(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "Не подготовлено", str(exc))
             return
-        QApplication.clipboard().setText(post["body"])
+        QApplication.clipboard().setText(self.content.version_text(post, row["platform"]))
         folder = Path(post["photos"][0]).parent if post["photos"] else self.photos_dir
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
         if row["platform"] == "vk":

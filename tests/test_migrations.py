@@ -36,7 +36,7 @@ def test_legacy_db_is_preserved_and_migration_is_repeatable(tmp_path):
     assert tuple(
         conn.execute("SELECT id, kind FROM moves").fetchone()
     ) == (4, "SALE")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     assert "is_archived" in {
         row[1] for row in conn.execute("PRAGMA table_info(plants)")
     }
@@ -94,4 +94,33 @@ def test_failed_migration_rolls_back_schema_and_data_and_keeps_verified_copy(tmp
     assert conn.execute("SELECT 1 FROM sqlite_master WHERE name='orders'").fetchone() is None
     backup, = (tmp_path / "backups").glob("pre_migration_*.sqlite3")
     assert validate_backup(backup)["photo_count"] == 1
+    conn.close()
+
+
+
+def test_v6_to_v7_preserves_historical_totals_and_delivery(tmp_path):
+    from garden_nursery_manager.db import migrations
+    from garden_nursery_manager.services.content_service import ContentService
+    from garden_nursery_manager.services.delivery_service import DeliveryService
+    from tests.helpers import LEGACY_SCHEMA
+    path = tmp_path / "v6.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(LEGACY_SCHEMA)
+    for version in range(6):
+        getattr(migrations, f"_migrate_{version}_to_{version+1}")(conn)
+    conn.execute("PRAGMA user_version=6")
+    conn.execute("INSERT INTO orders(id,number,status,payment_status,order_discount_type,order_discount_value,order_discount_kop,total_kop) "
+                 "VALUES(1,'old','shipped','paid','fixed',1.25,125,9875)")
+    conn.execute("INSERT INTO order_items(id,order_id,name_snapshot,qty,unit_price_kop,line_discount_type,line_discount_value,line_discount_kop) "
+                 "VALUES(1,1,'старый',1,10000,'fixed',0.15,15)")
+    conn.execute("INSERT INTO posts(id,kind,status,body) VALUES(1,'personal','approved','прежний текст')")
+    conn.execute("INSERT INTO post_deliveries(post_id,platform,status,mode,guid,url) VALUES(1,'vk','published','manual','guid','https://example.test/1')")
+    conn.commit()
+    migrate(conn, path)
+    assert tuple(conn.execute("SELECT order_fixed_discount_kop,order_discount_kop,total_kop FROM orders").fetchone()) == (125,125,9875)
+    assert tuple(conn.execute("SELECT line_fixed_discount_kop,line_discount_kop FROM order_items").fetchone()) == (15,15)
+    post = ContentService(conn).get(1)
+    assert ContentService.version_text(post, "vk") == "прежний текст" and post["versions"] == {}
+    assert DeliveryService(conn).get(1,"vk")["guid"] == "guid"
     conn.close()

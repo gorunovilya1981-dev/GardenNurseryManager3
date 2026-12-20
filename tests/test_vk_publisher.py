@@ -21,8 +21,9 @@ class FakeSession:
     def __init__(self, routes):
         self.routes, self.calls = {k: list(v) for k, v in routes.items()}, []
 
-    def post(self, url, data=None, files=None, timeout=None):
+    def post(self, url, data=None, files=None, timeout=None, allow_redirects=True):
         key = "upload" if files is not None else url.rsplit("/", 1)[-1]
+        assert allow_redirects is False
         self.calls.append({"key": key, "url": url, "data": data, "files": files, "timeout": timeout})
         item = self.routes[key].pop(0)
         if isinstance(item, Exception) and not isinstance(item, ValueError):

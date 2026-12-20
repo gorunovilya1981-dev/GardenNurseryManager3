@@ -1,9 +1,5 @@
 """Панель «Отправка на площадки» и настройки VK в разделе «Контент»."""
-import os
-import tempfile
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from PySide6.QtGui import QDesktopServices
@@ -37,8 +33,7 @@ class FakeVk:
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    QApplication.instance() or QApplication([])
+def window(tmp_path, monkeypatch, qapp):
     isolate_main_data(main, tmp_path, monkeypatch)
     messages = []
     for name in ("information", "warning"):
@@ -50,7 +45,8 @@ def window(tmp_path, monkeypatch):
     w.messages = messages
     w.pages["Контент"].secrets = MemorySecretStore()
     yield w
-    w.close()
+    from tests.helpers import dispose_window
+    dispose_window(w, qapp)
 
 
 def approved_post(window, body="Всем привет!"):
@@ -228,3 +224,19 @@ def test_vk_settings_dialog_saves_group_and_token_and_checks_connection(window):
     again.group.setText("club1")
     again.save()
     assert "число" in window.messages[-1][2]
+
+
+def test_manual_preparation_copies_selected_platform_version(window, monkeypatch):
+    page=window.pages["Контент"]
+    post_id=page.content.create("personal", body="Общий")
+    page.content.update(post_id, versions={"telegram":"Только Telegram"})
+    page.content.approve(post_id)
+    page.refresh()
+    page.posts_table.selectRow(0)
+    monkeypatch.setattr(QDesktopServices, "openUrl", staticmethod(lambda *a: True))
+    select_platform(page, "telegram")
+    page.prepare_manual()
+    assert QApplication.clipboard().text() == "Только Telegram"
+    select_platform(page, "max")
+    page.prepare_manual()
+    assert QApplication.clipboard().text() == "Общий"

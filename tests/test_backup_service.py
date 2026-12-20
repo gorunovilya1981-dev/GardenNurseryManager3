@@ -1,6 +1,7 @@
 import sqlite3
 
 import pytest
+from tests.helpers import LEGACY_SCHEMA
 
 from garden_nursery_manager.services.backup_service import (
     create_backup,
@@ -11,9 +12,9 @@ from garden_nursery_manager.services.backup_service import (
 
 def _database(path, value):
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE IF NOT EXISTS sample(value TEXT)")
-    conn.execute("DELETE FROM sample")
-    conn.execute("INSERT INTO sample(value) VALUES(?)", (value,))
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='plants'").fetchone():
+        conn.executescript(LEGACY_SCHEMA)
+    conn.execute("UPDATE plants SET name=? WHERE id=1", (value,))
     conn.commit()
     conn.close()
 
@@ -51,7 +52,7 @@ def test_restore_creates_pre_restore_copy_and_restores_database_and_photos(tmp_p
     pre_restore = restore_backup(backup_path, database, backups, photos)
 
     conn = sqlite3.connect(database)
-    assert conn.execute("SELECT value FROM sample").fetchone()[0] == "original"
+    assert conn.execute("SELECT name FROM plants WHERE id=1").fetchone()[0] == "original"
     conn.close()
     assert (photos / "plant.jpg").read_bytes() == b"original-photo"
     assert not (photos / "new.jpg").exists()
@@ -88,7 +89,7 @@ def test_restoring_legacy_database_only_backup_preserves_current_photos(tmp_path
     restore_backup(legacy_backup, database, backups, photos)
 
     conn = sqlite3.connect(database)
-    assert conn.execute("SELECT value FROM sample").fetchone()[0] == "legacy"
+    assert conn.execute("SELECT name FROM plants WHERE id=1").fetchone()[0] == "legacy"
     conn.close()
     assert (photos / "keep.jpg").read_bytes() == b"keep"
 
@@ -146,7 +147,64 @@ def test_restore_failure_preserves_current_database_and_photos(tmp_path, monkeyp
     with pytest.raises(OSError, match="rename failed"):
         restore_backup(backup_path, database, backups, photos)
     conn = sqlite3.connect(database)
-    assert conn.execute("SELECT value FROM sample").fetchone()[0] == "current data"
+    assert conn.execute("SELECT name FROM plants WHERE id=1").fetchone()[0] == "current data"
     conn.close()
     assert (photos / "plant.jpg").read_bytes() == b"current photo"
     assert len(list(backups.glob("backup_*.sqlite3"))) == 2
+
+
+@pytest.mark.parametrize("invalid", ["empty", "foreign", "incomplete", "corrupt", "missing_manifest", "future"])
+def test_restore_rejects_invalid_backup_before_replacing_data(tmp_path, invalid):
+    from garden_nursery_manager.db.migrations import migrate
+    database = tmp_path / "nursery.sqlite3"
+    photos = tmp_path / "photos"
+    backups = tmp_path / "backups"
+    photos.mkdir()
+    (photos / "keep.jpg").write_bytes(b"keep")
+    _database(database, "текущая позиция")
+    bad = tmp_path / "bad.sqlite3"
+    if invalid == "empty":
+        bad.touch()
+    elif invalid == "corrupt":
+        bad.write_bytes(b"SQLite format 3\x00" + b"garbage")
+    elif invalid in ("foreign", "incomplete", "future"):
+        with sqlite3.connect(bad) as conn:
+            if invalid == "foreign":
+                conn.execute("CREATE TABLE foreign_table(id INTEGER)")
+            elif invalid == "incomplete":
+                conn.execute("CREATE TABLE plants(id INTEGER PRIMARY KEY,name TEXT)")
+            else:
+                conn.executescript(LEGACY_SCHEMA)
+                conn.execute("PRAGMA user_version=999")
+    else:
+        _database(bad, "современная копия")
+        with sqlite3.connect(bad) as conn:
+            migrate(conn, bad)
+        conn.close()
+        bad = create_backup(bad, backups, photos)
+        bad.with_suffix(".manifest.json").unlink()
+    with pytest.raises(ValueError):
+        restore_backup(bad, database, backups, photos)
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT name FROM plants WHERE id=1").fetchone()[0] == "текущая позиция"
+        assert conn.execute("SELECT COUNT(*) FROM moves").fetchone()[0] == 0
+    assert (photos / "keep.jpg").read_bytes() == b"keep"
+
+
+def test_modern_backup_restores_application_schema(tmp_path):
+    from tests.helpers import full_database
+    conn = full_database(tmp_path)
+    conn.close()
+    database = tmp_path / "full.sqlite3"
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "mint.jpg").write_bytes(b"before")
+    backups = tmp_path / "backups-modern"
+    saved = create_backup(database, backups, photos)
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE plants SET name='изменено'")
+    conn.close()
+    pre_restore = restore_backup(saved, database, backups, photos)
+    assert validate_backup(pre_restore)["schema_version"] == 7
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT name FROM plants").fetchone()[0] == "Пион"

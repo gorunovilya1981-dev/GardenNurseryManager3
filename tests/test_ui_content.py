@@ -1,10 +1,6 @@
 """Раздел «Контент»: черновик от выбора позиции до утверждения, календарь, паспорта, настройки."""
-import os
-import tempfile
 from datetime import date
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
@@ -19,15 +15,15 @@ PLANT = ("", "Мята Мама", "", "", "Мята", "", "", "р9", 5, 50.0, 65
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    QApplication.instance() or QApplication([])
+def window(tmp_path, monkeypatch, qapp):
     isolate_main_data(main, tmp_path, monkeypatch)
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     w = main.Main()
     yield w
-    w.close()
+    from tests.helpers import dispose_window
+    dispose_window(w, qapp)
 
 
 def position(window, verified=True, status="в наличии"):
@@ -171,3 +167,55 @@ def test_text_settings_dialog_is_used_by_the_prompt(window):
     page.copy_prompt()
     prompt = QApplication.clipboard().text()
     assert "@mine" in prompt and "Мой стиль" in prompt
+
+
+def test_new_different_draft_does_not_inherit_previous_editor(window, monkeypatch):
+    page = window.pages["Контент"]
+    plant_id = position(window)
+    first = page.content.create("personal", "2026-12-01", [plant_id], ["a.jpg"], "old", "old topic")
+    select(page, first)
+    page.body.setPlainText("saved first")
+    page.topic.setText("changed first")
+    monkeypatch.setattr(content_page.NewDraftDialog, "exec", lambda self: True)
+    monkeypatch.setattr(content_page.NewDraftDialog, "values", lambda self: ("useful", "2026-12-25", "new topic"))
+    page.new_draft()
+    second = page.content.get(page.current_id)
+    assert (second["kind"], second["plan_date"], second["topic"], second["body"], second["plant_ids"], second["photos"]) == (
+        "useful", "2026-12-25", "new topic", "", [], [])
+    old = page.content.get(first)
+    assert (old["body"], old["topic"], old["plant_ids"], old["photos"], old["plan_date"]) == ("saved first", "changed first", [plant_id], ["a.jpg"], "2026-12-01")
+
+
+def test_invalid_autosave_does_not_switch_editor_or_filter(window, monkeypatch):
+    from garden_nursery_manager.domain import MAX_POST_LENGTH
+    page = window.pages["Контент"]
+    first = page.content.create("personal", "2026-12-01", body="old")
+    second = page.content.create("personal", "2026-12-02", body="second")
+    select(page, first)
+    body = "я" * (MAX_POST_LENGTH + 1)
+    page.body.setPlainText(body)
+    warnings=[]
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a: warnings.append(a[2])))
+    page.posts_table.selectRow(1)
+    assert page.current_id == first and page.body.toPlainText() == body
+    assert page.posts_table.currentIndex().row() == 0
+    page.status_filter.setCurrentIndex(2)
+    assert page.current_id == first and page.status_filter.currentIndex() == 0 and page.body.toPlainText() == body
+    assert len(warnings) == 2 and page.content.get(first)["body"] == "old" and page.content.get(second)["body"] == "second"
+    page.body.setPlainText("исправлено")
+    page.posts_table.selectRow(1)
+    assert page.content.get(first)["body"] == "исправлено" and page.current_id == second
+
+
+def test_platform_versions_are_saved_and_locked_when_approved(window):
+    page = window.pages["Контент"]
+    post_id = page.content.create("personal", body="Общий текст")
+    select(page, post_id)
+    page.version_edits["vk"].setPlainText("Версия ВК")
+    page.version_edits["telegram"].setPlainText("Версия Telegram")
+    page.approve()
+    post = page.content.get(post_id)
+    assert post["status"] == "approved"
+    assert post["versions"] == {"vk": "Версия ВК", "telegram": "Версия Telegram"}
+    assert all(editor.isReadOnly() for editor in page.version_edits.values())
+    assert page.content.version_text(post, "max") == "Общий текст"

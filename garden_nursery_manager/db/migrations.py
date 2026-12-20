@@ -116,6 +116,18 @@ def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_deliveries_status ON post_deliveries(status)")
 
 
+def _migrate_6_to_7(conn: sqlite3.Connection) -> None:
+    """Целочисленные фиксированные скидки и варианты текста площадок."""
+    from ..services.money_service import to_kopecks
+    for table, prefix in (("orders", "order"), ("order_items", "line")):
+        column = f"{prefix}_fixed_discount_kop"
+        _add_column(conn, table, column, "INTEGER")
+        for row_id, value in conn.execute(f"SELECT id,{prefix}_discount_value FROM {table} WHERE {prefix}_discount_type='fixed'"):
+            conn.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (to_kopecks(value), row_id))
+    conn.execute("CREATE TABLE IF NOT EXISTS post_versions (post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE, "
+                 "platform TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (post_id,platform))")
+
+
 def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
     """Обновляет схему последовательно, сохраняя исходные данные."""
     path = Path(db_path)
@@ -137,6 +149,7 @@ def migrate(conn: sqlite3.Connection, db_path: str | Path) -> Path | None:
         3: _migrate_3_to_4,
         4: _migrate_4_to_5,
         5: _migrate_5_to_6,
+        6: _migrate_6_to_7,
     }
     try:
         conn.execute("BEGIN IMMEDIATE")

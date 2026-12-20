@@ -1,9 +1,5 @@
 """Telegram в разделе «Контент»: настройки, автоматическая отправка, ручной режим."""
-import os
-import tempfile
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from PySide6.QtGui import QDesktopServices
@@ -41,8 +37,7 @@ class FakeTelegram:
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    QApplication.instance() or QApplication([])
+def window(tmp_path, monkeypatch, qapp):
     isolate_main_data(main, tmp_path, monkeypatch)
     messages = []
     for name in ("information", "warning"):
@@ -54,7 +49,8 @@ def window(tmp_path, monkeypatch):
     w.messages = messages
     w.pages["Контент"].secrets = MemorySecretStore()
     yield w
-    w.close()
+    from tests.helpers import dispose_window
+    dispose_window(w, qapp)
 
 
 def approved_post(window, body="Всем привет!"):

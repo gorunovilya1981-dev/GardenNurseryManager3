@@ -113,3 +113,21 @@ def test_empty_order_cannot_be_confirmed_and_last_confirmed_item_stays_reserved(
  assert len(s.get_items(oid)) == 1
  assert c.execute("SELECT qty_reserved FROM plants WHERE id=1").fetchone()[0] == 2
  c.close()
+
+
+def test_fixed_discount_is_normalized_before_storage_and_recalculation(tmp_path):
+    from decimal import Decimal
+    conn = database(tmp_path)
+    service = OrderService(conn)
+    oid = service.create()
+    for amount in (Decimal("0.0049999999999999999"), Decimal("0.005")):
+        service.add_item(oid, {"name": "Услуга", "qty": 1, "unit_price_kop": 100,
+                               "discount_type": "fixed", "discount_value": amount})
+    totals=service.recalculate(oid, "fixed", Decimal("0.0049999999999999999"))
+    assert totals["total_kop"] == 199 and totals["order_discount_kop"] == 0
+    assert [row["line_fixed_discount_kop"] for row in service.get_items(oid)] == [0, 1]
+    assert service.get_order(oid)["order_fixed_discount_kop"] == 0
+    assert service.recalculate(oid) == totals
+    totals=service.recalculate(oid, "percent", Decimal("12.345"))
+    assert service.recalculate(oid) == totals
+    conn.close()

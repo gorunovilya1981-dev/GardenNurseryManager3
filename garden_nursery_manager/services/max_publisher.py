@@ -82,7 +82,7 @@ class MaxPublisher:
         import requests
         try:
             response = self.session.request(method, f"{self.api_base}{path}", headers={"Authorization": self.token},
-                                            params=params, json=json_body, timeout=timeout or (CONNECT_TIMEOUT, READ_TIMEOUT))
+                                            params=params, json=json_body, timeout=timeout or (CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False)
         except requests.exceptions.SSLError:
             raise PublishError(CERT_HINT) from None
         except requests.ConnectTimeout as exc:
@@ -91,6 +91,8 @@ class MaxPublisher:
             if send:
                 raise PublishError(f"Связь с Max оборвалась во время отправки: {redact_secret(exc, self.token)}", unknown=True) from None
             raise PublishError(f"Нет связи с Max: {redact_secret(exc, self.token)}") from None
+        if 300 <= response.status_code < 400:
+            raise PublishError("Max вернул перенаправление: проверьте адрес API", unknown=send)
         try:
             payload = response.json()
         except ValueError:
@@ -114,7 +116,7 @@ class MaxPublisher:
         headers = {"Authorization": self.token} if host.endswith(TRUSTED_UPLOAD_HOSTS) else {}
         try:
             response = self.session.request("POST", url, headers=headers, files={"data": (name, content, mime)},
-                                            timeout=(CONNECT_TIMEOUT, UPLOAD_TIMEOUT))
+                                            timeout=(CONNECT_TIMEOUT, UPLOAD_TIMEOUT), allow_redirects=False)
             payload = response.json()
         except requests.exceptions.SSLError:
             raise PublishError(CERT_HINT) from None

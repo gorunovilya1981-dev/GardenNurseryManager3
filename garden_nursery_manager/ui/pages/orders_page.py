@@ -1,6 +1,7 @@
 """Страница заказов и редактор документа."""
 import json
 import sqlite3
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QComboBox,
     QPushButton,QTableView,QHeaderView,QMessageBox,QDialog,QDialogButtonBox,QDoubleSpinBox,
     QSpinBox,QInputDialog,QLabel,QGroupBox,QAbstractItemView)
@@ -21,9 +22,9 @@ class AddItemDialog(QDialog):
         self.plant=QComboBox(); self.plants=conn.execute("SELECT id,sku,name,pot,qty,qty_reserved,cost_kop,price_kop FROM plants WHERE is_archived=0 ORDER BY name").fetchall()
         self.plant.addItem("Свободная строка / услуга",None)
         for p in self.plants:
-            form = p["pot"] or "форма не указана"
+            supply_form = p["pot"] or "форма не указана"
             available = (p["qty"] or 0) - (p["qty_reserved"] or 0)
-            self.plant.addItem(f'{p["name"]} • {form} • доступно {available}',p["id"])
+            self.plant.addItem(f'{p["name"]} • {supply_form} • доступно {available}',p["id"])
         self.name=QLineEdit(); self.sku=QLineEdit(); self.pot=QLineEdit()
         self.qty=QSpinBox(); self.qty.setRange(1,100000); self.qty.setValue(1)
         self.price=QDoubleSpinBox(); self.price.setRange(0,100000000); self.price.setDecimals(2)
@@ -150,6 +151,8 @@ class OrderEditor(QDialog):
         except Exception as exc:QMessageBox.warning(self,"Ошибка сохранения",str(exc))
 
 class OrdersPage(QWidget):
+    orders_changed = Signal()
+
     def __init__(self,conn,parent=None):
         super().__init__(parent); self.conn=conn; self.service=OrderService(conn); self.customer_filter_id=None; self.customer_filter_name=""; root=QVBoxLayout(self)
         title=QLabel("Заказы"); title.setStyleSheet("font-size:20pt;font-weight:bold;color:#234b2b"); root.addWidget(title)
@@ -196,27 +199,40 @@ class OrdersPage(QWidget):
             except (ValueError, sqlite3.Error) as exc:
                 QMessageBox.warning(self, "Не удалось удалить черновик", str(exc))
         self.refresh()
+        self.orders_changed.emit()
     def edit_order(self):
         row=self.selected()
         if not row:return
-        dlg=OrderEditor(self.conn,self.service,row["id"],self); dlg.exec(); self.refresh()
+        dlg=OrderEditor(self.conn,self.service,row["id"],self); dlg.exec(); self.refresh(); self.orders_changed.emit()
+
+    def invoice_variant(self):
+        choice, accepted = QInputDialog.getItem(self, "Вариант накладной", "Накладная:",
+                                               ["Клиентская", "Внутренняя"], 0, False)
+        return choice == "Внутренняя" if accepted else None
+
     def preview_order(self):
         row=self.selected()
         if not row:return
-        try:OrderPrintService(self.conn).preview(row["id"],self)
+        internal = self.invoice_variant()
+        if internal is None:return
+        try:OrderPrintService(self.conn).preview(row["id"],self,internal=internal)
         except Exception as exc:QMessageBox.warning(self,"Печать заказа",str(exc))
 
     def print_order(self):
         row=self.selected()
         if not row:return
-        try:OrderPrintService(self.conn).print_dialog(row["id"],self)
+        internal = self.invoice_variant()
+        if internal is None:return
+        try:OrderPrintService(self.conn).print_dialog(row["id"],self,internal=internal)
         except Exception as exc:QMessageBox.warning(self,"Печать заказа",str(exc))
 
     def export_pdf(self):
         row=self.selected()
         if not row:return
+        internal = self.invoice_variant()
+        if internal is None:return
         try:
-            path=OrderPrintService(self.conn).choose_and_save_pdf(row["id"],self)
+            path=OrderPrintService(self.conn).choose_and_save_pdf(row["id"],self,internal=internal)
             if path:QMessageBox.information(self,"PDF",f"Заказ сохранён: {path}")
         except Exception as exc:QMessageBox.warning(self,"Экспорт PDF",str(exc))
 
@@ -238,3 +254,4 @@ class OrdersPage(QWidget):
             if saved:QMessageBox.information(self,"Автосохранение PDF",f"PDF сохранён: {saved}")
         except Exception as exc:QMessageBox.warning(self,"Автосохранение PDF",str(exc))
         self.refresh()
+        self.orders_changed.emit()

@@ -116,3 +116,17 @@ def test_examples_and_missing_contact_and_default_settings(tmp_path):
     save_content_settings(conn, " @mine ", "Мой стиль", "Мои примеры")
     assert load_content_settings(conn) == {"contact": "@mine", "style": "Мой стиль", "examples": "Мои примеры"}
     conn.close()
+
+
+def test_passport_height_does_not_use_catalog_height(tmp_path):
+    conn = database(tmp_path)
+    pid = position(conn)
+    conn.execute("UPDATE plants SET height='999 см' WHERE id=?", (pid,))
+    sid = conn.execute("SELECT species_id FROM plants WHERE id=?", (pid,)).fetchone()[0]
+    save_passport(conn, sid, {"aroma_taste": "мята", "usage": "чай", "height": "20 см"}, True)
+    prompt=build_prompt(conn, "useful", [pid])
+    assert "Высота: 20 см" in prompt and "999 см" not in prompt
+    save_passport(conn, sid, {"aroma_taste": "мята", "usage": "чай", "height": ""}, True)
+    prompt=build_prompt(conn, "useful", [pid])
+    assert "Высота:" not in prompt and "999 см" not in prompt
+    conn.close()

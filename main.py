@@ -4,10 +4,12 @@ from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from PySide6.QtWidgets import *
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QStandardItemModel, QStandardItem
 from garden_nursery_manager.db.migrations import migrate
+from garden_nursery_manager.db.connection import Database
 from garden_nursery_manager.services.secret_store import KeyringSecretStore
+from garden_nursery_manager.services.csv_service import csv_safe_cell
 from garden_nursery_manager.ui.pages.content_page import ContentPage
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
@@ -17,13 +19,12 @@ from garden_nursery_manager.services.position_import import import_positions
 from garden_nursery_manager.services.position_service import ensure_unique_position, position_identity_keys, get_or_create_species, species_name as lookup_species_name
 from garden_nursery_manager.services.quick_sale import quick_sale
 from garden_nursery_manager.services.source_report import sources_report, sales_summary
-from garden_nursery_manager.services.money_service import rub, from_kopecks
+from garden_nursery_manager.services.money_service import rub, from_kopecks, weighted_average_cost
 from garden_nursery_manager.domain import FORMS, POSITION_STATUSES, SOURCES
 from garden_nursery_manager.services.backup_service import create_backup, restore_backup as restore_database
 
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"GardenNurseryManager"
 DBDIR=DATA/"data"; PHOTOS=DATA/"photos"; BACKUPS=DATA/"backups"
-for directory_path in (DBDIR,PHOTOS,BACKUPS):directory_path.mkdir(parents=True,exist_ok=True)
 SECRET_STORE=KeyringSecretStore()  # токены площадок: диспетчер учётных данных Windows
 DB=DBDIR/"nursery.sqlite3"
 
@@ -35,12 +36,6 @@ def money_to_kopecks(value):
     if not amount.is_finite() or amount < 0:
         raise ValueError("Цена не может быть отрицательной или бесконечной")
     return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-
-
-def csv_safe_cell(value):
-    if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
-        return "'" + value
-    return value
 
 
 def initial_stock_quantity(value):
@@ -62,6 +57,7 @@ def backup():
 
 class DBStore:
     def __init__(self):
+        DB.parent.mkdir(parents=True,exist_ok=True)
         self.c=sqlite3.connect(DB);self.c.row_factory=sqlite3.Row
         self.c.execute("PRAGMA journal_mode=WAL")
         self.c.execute("PRAGMA foreign_keys=ON")
@@ -168,9 +164,7 @@ class DBStore:
             if k=="PURCHASE":
                 new_qty = current_qty + qty
                 old_cost_kop = int(pl["cost_kop"] or 0)
-                average_cost_kop = int((
-                    Decimal(current_qty * old_cost_kop + qty * cost_kop) / Decimal(new_qty)
-                ).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                average_cost_kop = weighted_average_cost(current_qty, old_cost_kop, qty, qty * cost_kop)
                 self.c.execute(
                     "UPDATE plants SET qty=?,cost=?,cost_kop=? WHERE id=?",
                     (new_qty,average_cost_kop/100,average_cost_kop,i),
@@ -260,9 +254,26 @@ class PlantForm(QDialog):
             QMessageBox.warning(self,"Проверка","Укажите название растения");self.ed["name"].setFocus();return
         super().accept()
 
+class FileOperation(QThread):
+    """Выполняет файловую операцию вне потока интерфейса."""
+    def __init__(self, operation, parent):
+        super().__init__(parent)
+        self.operation = operation
+        self.result = None
+        self.error = None
+
+    def run(self):
+        try:
+            self.result = self.operation()
+        except Exception as exc:
+            self.error = str(exc)
+
+
 class Main(QMainWindow):
     def __init__(self):
-        super().__init__();self._database_closed=False;self.db=DBStore();migrate(self.db.c,DB);self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
+        super().__init__();self._database_closed=False;self._file_worker=None
+        for directory in (DBDIR, PHOTOS, BACKUPS):directory.mkdir(parents=True,exist_ok=True)
+        self.db=DBStore();migrate(self.db.c,DB);self.setWindowTitle("Garden Nursery Manager 3.0");self.resize(1360,850);self.setMinimumSize(1050,700)
         # Виджеты страниц создаются фабричными методами ниже, но атрибуты
         # объявлены здесь заранее для явной структуры состояния окна.
         self.metrics=[]
@@ -289,6 +300,7 @@ class Main(QMainWindow):
         self.pages["Каталог растений"]=self.catalog()
         for title,kind in [("Поступления","PURCHASE"),("Продажи","SALE"),("Списания","WRITE_OFF")]:self.pages[title]=self.operation(kind,title)
         self.pages["Склад"]=self.stock();self.pages["Покупатели"]=CustomersPage(self.db.c);self.pages["Заказы"]=OrdersPage(self.db.c);self.pages["Контент"]=ContentPage(self.db.c,PHOTOS,secrets=SECRET_STORE);self.pages["Покупатели"].orders_requested.connect(self.open_customer_orders);self.pages["Отчёты"]=self.reports();self.pages["Резервные копии"]=self.backups();self.pages["Настройки"]=SettingsPage(self.db.c)
+        self.pages["Заказы"].orders_changed.connect(lambda: self.refresh(refresh_orders=False, refresh_content=False))
         for p in self.pages.values():self.stack.addWidget(p)
         self.navigate("Главная");self.refresh()
     @staticmethod
@@ -353,15 +365,43 @@ class Main(QMainWindow):
     def backups(self):
         w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
         f,v=self.card();v.addWidget(QLabel("База: "+str(DB)));v.addWidget(QLabel("Резервные копии: "+str(BACKUPS)));b=QPushButton("Создать копию сейчас");b.clicked.connect(self.make_backup);v.addWidget(b);restore=QPushButton("Восстановить из копии");restore.setObjectName("secondary");restore.clicked.connect(self.restore_backup);v.addWidget(restore);l.addWidget(f);l.addStretch();return w
+    def _file_available(self):
+        if self._file_worker is not None or self.pages["Контент"].delivery_in_progress:
+            QMessageBox.warning(self, "Файловая операция", "Дождитесь окончания текущей операции.")
+            return False
+        return True
+
+    def _start_file_operation(self, title, operation, on_success, on_error=None):
+        self._file_worker = FileOperation(operation, self)
+        self._file_callbacks = (title, on_success, on_error)
+        self.centralWidget().setEnabled(False)
+        self.statusBar().showMessage(title + "…")
+        self._file_worker.finished.connect(self._finish_file_operation)
+        self._file_worker.start()
+
+    def _finish_file_operation(self):
+        worker = self._file_worker
+        worker.wait()
+        title, on_success, on_error = self._file_callbacks
+        self._file_worker = None
+        self._file_callbacks = None
+        self.centralWidget().setEnabled(True)
+        self.statusBar().clearMessage()
+        if worker.error is not None:
+            QMessageBox.warning(self, title, worker.error)
+            if on_error is not None:
+                on_error()
+        else:
+            on_success(worker.result)
+        worker.deleteLater()
+
     def make_backup(self):
-        f=backup()
-        if f:QMessageBox.information(self,"Резервные копии","Копия сохранена:\n"+str(f))
-        else:QMessageBox.warning(self,"Резервные копии","Не удалось создать копию (см. консоль)")
+        if not self._file_available():return
+        self._start_file_operation("Резервное копирование", lambda: create_backup(DB, BACKUPS, PHOTOS),
+                                   lambda f: QMessageBox.information(self,"Резервные копии","Копия сохранена:\n"+str(f)))
 
     def restore_backup(self):
-        if self.pages["Контент"].delivery_in_progress:
-            QMessageBox.warning(self,"Восстановление","Дождитесь окончания отправки публикации.")
-            return
+        if not self._file_available():return
         path,_=QFileDialog.getOpenFileName(
             self,"Выберите резервную копию",str(BACKUPS),"SQLite (*.sqlite3)"
         )
@@ -373,25 +413,21 @@ class Main(QMainWindow):
             "Перед заменой будет создана дополнительная резервная копия. "
             "Приложение закроется; после восстановления его нужно запустить снова. Продолжить?"
         )
-        if answer!=QMessageBox.StandardButton.Yes:
+        if answer!=QMessageBox.StandardButton.Yes or not self.pages["Контент"]._autosave():
             return
-        try:
-            self.db.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            self.db.c.close()
-            self._database_closed=True
-            pre_restore=restore_database(path,DB,BACKUPS,PHOTOS)
-            QMessageBox.information(
-                self,"Восстановление завершено",
-                "Данные восстановлены. Предыдущая база сохранена в копии:\\n"
-                +str(pre_restore)+"\\n\\nЗапустите приложение повторно."
-            )
-        except (sqlite3.Error,OSError,ValueError,shutil.Error) as exc:
-            QMessageBox.critical(
-                self,"Ошибка восстановления",
-                str(exc)+"\\nИсходная база не должна быть затронута, если проверка копии не прошла."
-            )
-        finally:
+        # SQLite используется только из своего потока. Закрываем текущее соединение
+        # до замены файла; резервирование и WAL checkpoint выполнит сервис.
+        self.db.c.close()
+        self._database_closed=True
+
+        def restored(pre_restore):
+            QMessageBox.information(self,"Восстановление завершено",
+                "Данные восстановлены. Предыдущая база сохранена в копии:\n"
+                +str(pre_restore)+"\n\nЗапустите приложение повторно.")
             QApplication.quit()
+
+        self._start_file_operation("Восстановление базы", lambda: restore_database(path,DB,BACKUPS,PHOTOS),
+                                   restored, QApplication.quit)
     @staticmethod
     def rows(table,data,fn):
         table.setRowCount(len(data))
@@ -407,36 +443,48 @@ class Main(QMainWindow):
     def selected(self):
         r=self.cat.currentRow()
         return self.cat.item(r,0).data(Qt.ItemDataRole.UserRole) if r>=0 and self.cat.item(r,0) else None
+    @staticmethod
+    def _import_with_backup(importer, path):
+        if not backup():
+            raise ValueError("Импорт отменён: не удалось создать проверенную резервную копию")
+        database = Database(DB)
+        try:
+            return importer(database.connection, path)
+        finally:
+            database.close()
+
     def import_catalog(self):
+        if not self._file_available():return
         path,_=QFileDialog.getOpenFileName(self,"Импорт растений","","CSV/TXT (*.csv *.txt)")
-        if not path:return
-        try:
-            if not backup():
-                raise ValueError("Импорт отменён: не удалось создать проверенную резервную копию")
-            result=import_plants(self.db.c,path)
-            self.refresh()
-            message=f"Добавлено: {result['added']}\nПропущено (уже есть): {result['skipped']}"
-            if result["errors"]:
-                message+="\n\nСтроки с ошибками:\n"+"\n".join(result["errors"][:20])
-                if len(result["errors"])>20:message+=f"\n… и ещё {len(result['errors'])-20}"
-            QMessageBox.information(self,"Импорт растений",message)
-        except Exception as e:QMessageBox.warning(self,"Ошибка импорта",str(e))
+        if path:
+            self._start_file_operation("Импорт растений", lambda: self._import_with_backup(import_plants, path),
+                                       self._catalog_imported)
+
+    def _catalog_imported(self, result):
+        self.refresh()
+        message=f"Добавлено: {result['added']}\nПропущено (уже есть): {result['skipped']}"
+        if result["errors"]:
+            message+="\n\nСтроки с ошибками:\n"+"\n".join(result["errors"][:20])
+            if len(result["errors"])>20:message+=f"\n… и ещё {len(result['errors'])-20}"
+        QMessageBox.information(self,"Импорт растений",message)
+
     def import_positions_xlsx(self):
+        if not self._file_available():return
         path,_=QFileDialog.getOpenFileName(self,"Импорт позиций","","Excel (*.xlsx)")
-        if not path:return
-        try:
-            if not backup():
-                raise ValueError("Импорт отменён: не удалось создать проверенную резервную копию")
-            result=import_positions(self.db.c,path)
-            self.refresh()
-            message=f"Добавлено позиций: {result['added']}\nУже были в каталоге: {result['skipped']}\nБез цены (внесите вручную): {result['no_price']}"
-            if result["errors"]:
-                message+="\n\nСтроки с ошибками:\n"+"\n".join(result["errors"][:20])
-            if result["conflicts"]:
-                message+=f"\n\nСовпадения с расхождениями ({len(result['conflicts'])}):\n"+"\n".join(result["conflicts"][:20])
-                if len(result["conflicts"])>20:message+=f"\n… и ещё {len(result['conflicts'])-20}"
-            QMessageBox.information(self,"Импорт позиций",message)
-        except Exception as e:QMessageBox.warning(self,"Ошибка импорта",str(e))
+        if path:
+            self._start_file_operation("Импорт позиций", lambda: self._import_with_backup(import_positions, path),
+                                       self._positions_imported)
+
+    def _positions_imported(self, result):
+        self.refresh()
+        message=f"Добавлено позиций: {result['added']}\nУже были в каталоге: {result['skipped']}\nБез цены (внесите вручную): {result['no_price']}"
+        if result["errors"]:
+            message+="\n\nСтроки с ошибками:\n"+"\n".join(result["errors"][:20])
+            if len(result["errors"])>20:message+=f"\n… и ещё {len(result['errors'])-20}"
+        if result["conflicts"]:
+            message+=f"\n\nСовпадения с расхождениями ({len(result['conflicts'])}):\n"+"\n".join(result["conflicts"][:20])
+            if len(result["conflicts"])>20:message+=f"\n… и ещё {len(result['conflicts'])-20}"
+        QMessageBox.information(self,"Импорт позиций",message)
     def add(self):
         d=PlantForm(self)
         if d.exec():
@@ -487,7 +535,7 @@ class Main(QMainWindow):
             else:self.db.move(pid,k,qty.value(),c,from_kopecks(p["price_kop"]),note.text())
             QMessageBox.information(self,"Готово","Операция сохранена");qty.setValue(1);note.clear();self.refresh()
         except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
-    def refresh(self):
+    def refresh(self, *, refresh_orders=True, refresh_content=True):
         self.refresh_catalog();plants=self.db.plants()
         for kind in ("PURCHASE","SALE","WRITE_OFF"):
             combo=self.ops[kind]["combo"];model=combo.model();sel=combo.currentData();txt=combo.currentText();model.clear()
@@ -506,8 +554,8 @@ class Main(QMainWindow):
         self.rows(self.pop,top[:8],lambda plant_row:[plant_row["name"],plant_row["pot"],plant_row["qty"],rub(from_kopecks(plant_row["price_kop"]))])
         self.rows(self.st,plants,lambda plant_row:[plant_row["name"],plant_row["category"],plant_row["pot"],plant_row["qty"],rub(from_kopecks(plant_row["cost_kop"])),rub(from_kopecks((plant_row["qty"] or 0)*(plant_row["cost_kop"] or 0)))])
         self.fill_rows(self.sources_table,sources_report(self.db.c,datetime.now().year))
-        self.pages["Заказы"].refresh()
-        self.pages["Контент"].refresh()
+        if refresh_orders:self.pages["Заказы"].refresh()
+        if refresh_content:self.pages["Контент"].refresh()
         hist=self.db.history()
         self.rows(self.latest,hist[:8],lambda move_row:[(move_row["created"] or "")[-8:],KINDS.get(move_row["kind"],move_row["kind"]),move_row["name"] or "—",rub(from_kopecks((move_row["qty"] or 0)*(move_row["price_kop"] if move_row["kind"]=="SALE" else move_row["cost_kop"])))])
         self.rows(self.hist,hist,lambda move_row:[move_row["created"],move_row["name"] or "—",KINDS.get(move_row["kind"],move_row["kind"]),move_row["qty"],rub(from_kopecks(move_row["cost_kop"])),rub(from_kopecks(move_row["price_kop"])),move_row["note"]])
@@ -534,16 +582,28 @@ class Main(QMainWindow):
                 QMessageBox.information(self,"Экспорт","Файл сохранён: "+p)
             except Exception as e:QMessageBox.warning(self,"Ошибка",str(e))
     def closeEvent(self,e):
+        if self._file_worker is not None:
+            QMessageBox.warning(self,"Закрытие","Дождитесь окончания файловой операции.")
+            e.ignore()
+            return
         if self.pages["Контент"].delivery_in_progress:
             QMessageBox.warning(self,"Закрытие","Дождитесь окончания отправки публикации.")
             e.ignore()
             return
         if not self._database_closed:
-            backup()
-            self.db.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            self.db.c.close()
-            self._database_closed=True
+            e.ignore()
+            if not self.pages["Контент"]._autosave():
+                return
+            self._start_file_operation("Резервная копия при закрытии", lambda: create_backup(DB, BACKUPS, PHOTOS),
+                                       lambda _: self._close_database(), self._close_database)
+            return
         e.accept()
+
+    def _close_database(self):
+        self.db.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.db.c.close()
+        self._database_closed=True
+        self.close()
 
 if __name__=="__main__":
     application=QApplication(sys.argv);application.setStyle("Fusion");application.setStyleSheet(STYLE);main_window=Main();main_window.show();sys.exit(application.exec())

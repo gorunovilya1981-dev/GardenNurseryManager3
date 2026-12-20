@@ -1,9 +1,9 @@
 """Складские операции, резервы и движения заказа."""
 import sqlite3
 from datetime import datetime, timezone
-from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
-from itertools import count
+from ..db.connection import savepoint
+from .money_service import weighted_average_cost
 
 
 def _whole_quantity(value: object) -> int:
@@ -21,24 +21,10 @@ class StockService:
     """Атомарно управляет остатками и резервами через вложенные savepoint."""
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
-        self._savepoints = count(1)
-
-    @contextmanager
-    def _transaction(self):
-        name = f"stock_{next(self._savepoints)}"
-        self.conn.execute(f"SAVEPOINT {name}")
-        try:
-            yield
-        except Exception:
-            self.conn.execute(f"ROLLBACK TO {name}")
-            self.conn.execute(f"RELEASE {name}")
-            raise
-        else:
-            self.conn.execute(f"RELEASE {name}")
 
     def reserve(self, order_id: int, allow_negative: bool = False) -> None:
         """Резервирует позиции заказа в пределах доступного остатка."""
-        with self._transaction():
+        with savepoint(self.conn):
             items = self.conn.execute(
                 "SELECT plant_id,SUM(qty) qty FROM order_items "
                 "WHERE order_id=? AND plant_id IS NOT NULL GROUP BY plant_id",
@@ -65,7 +51,7 @@ class StockService:
 
     def release(self, order_id: int) -> None:
         """Снимает резерв по строкам заказа."""
-        with self._transaction():
+        with savepoint(self.conn):
             items = self.conn.execute(
                 "SELECT plant_id,SUM(qty) qty FROM order_items "
                 "WHERE order_id=? AND plant_id IS NOT NULL GROUP BY plant_id",
@@ -82,7 +68,7 @@ class StockService:
 
     def ship(self, order_id: int) -> None:
         """Списывает резерв и фиксирует снимок закупочной цены в движении."""
-        with self._transaction():
+        with savepoint(self.conn):
             items = self.conn.execute(
                 "SELECT * FROM order_items WHERE order_id=? AND plant_id IS NOT NULL",
                 (order_id,),
@@ -117,7 +103,7 @@ class StockService:
 
     def return_shipped(self, order_id: int) -> None:
         """Возвращает ранее отгруженные позиции и записывает движения RETURN."""
-        with self._transaction():
+        with savepoint(self.conn):
             if self.conn.execute("SELECT 1 FROM moves WHERE order_id=? AND kind='RETURN'", (order_id,)).fetchone():
                 raise ValueError("Возврат заказа уже оформлен")
             moves = self.conn.execute(
@@ -125,12 +111,22 @@ class StockService:
                 "WHERE order_id=? AND kind='SALE'",
                 (order_id,),
             ).fetchall()
+            # Суммируем историческую стоимость строк одной позиции до округления.
+            totals = {}
             for move in moves:
                 quantity = _whole_quantity(move["qty"])
-                self.conn.execute(
-                    "UPDATE plants SET qty=qty+? WHERE id=?",
-                    (quantity, move["plant_id"]),
-                )
+                plant_id = move["plant_id"]
+                qty_before, cost_before = totals.get(plant_id, (0, 0))
+                totals[plant_id] = (qty_before + quantity, cost_before + quantity * move["cost_kop"])
+            for plant_id, (quantity, total_cost) in totals.items():
+                plant = self.conn.execute("SELECT qty,cost_kop FROM plants WHERE id=?", (plant_id,)).fetchone()
+                if plant is None:
+                    raise ValueError("Позиция для возврата не найдена")
+                average = weighted_average_cost(plant["qty"] or 0, plant["cost_kop"] or 0, quantity, total_cost)
+                self.conn.execute("UPDATE plants SET qty=qty+?,cost_kop=?,cost=?,is_archived=0 WHERE id=?",
+                                  (quantity, average, average / 100, plant_id))
+            for move in moves:
+                quantity = _whole_quantity(move["qty"])
                 self.conn.execute(
                     """INSERT INTO moves(plant_id,kind,qty,cost,price,cost_kop,price_kop,note,order_id,order_item_id,created_at_utc)
                        VALUES(?,'RETURN',?,?,?,?,?,?,?,?,?)""",

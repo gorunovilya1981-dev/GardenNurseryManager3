@@ -24,8 +24,9 @@ class FakeSession:
     def __init__(self, routes):
         self.routes, self.calls = {k: list(v) for k, v in routes.items()}, []
 
-    def request(self, method, url, headers=None, params=None, json=None, files=None, timeout=None):
+    def request(self, method, url, headers=None, params=None, json=None, files=None, timeout=None, allow_redirects=True):
         key = f"{method} {url[len(API):]}" if url.startswith(API) else "UPLOAD"
+        assert allow_redirects is False
         self.calls.append({"key": key, "url": url, "headers": headers, "params": params, "json": json, "files": files})
         item = self.routes[key].pop(0)
         if isinstance(item, Exception):

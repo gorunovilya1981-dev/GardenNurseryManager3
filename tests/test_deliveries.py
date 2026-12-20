@@ -288,3 +288,19 @@ def test_publishers_reject_insecure_api_addresses_before_connection():
             publisher(token, channel, session=object(), api_base="http://invalid.example")
         with pytest.raises(ValueError, match="учётные данные"):
             publisher(token, channel, session=object(), api_base="https://invalid.example?token=secret")
+
+
+def test_each_platform_receives_its_approved_version(tmp_path):
+    conn = database(tmp_path)
+    content=ContentService(conn)
+    post_id=content.create("personal", body="Общий текст")
+    versions={"vk":"Текст ВК", "telegram":"Текст Telegram", "max":"Текст Max"}
+    content.update(post_id, versions=versions)
+    content.approve(post_id)
+    publishers={platform: FakePublisher(platform) for platform in versions}
+    results=DeliveryService(conn,publishers).publish_all(post_id)
+    assert all(result["status"] == "published" for result in results.values())
+    assert {platform: publisher.calls[0][0] for platform,publisher in publishers.items()} == versions
+    with pytest.raises(ValueError):
+        content.reopen(post_id)
+    conn.close()
