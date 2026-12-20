@@ -25,7 +25,8 @@ def _plants(conn: sqlite3.Connection, plant_ids) -> list[sqlite3.Row]:
     rows = []
     for plant_id in ids:
         row = conn.execute(
-            "SELECT p.*,s.name species_name,s.passport_verified,s.aroma_taste,s.usage,s.height,s.hardiness,s.origin,s.care "
+            "SELECT p.*,s.name species_name,s.passport_verified,"
+            + ",".join(f"s.{key} AS passport_{key}" for key, _ in PASSPORT_FIELDS) + " "
             "FROM plants p LEFT JOIN species s ON s.id=p.species_id WHERE p.id=? AND p.is_archived=0", (plant_id,)).fetchone()
         if row is None:
             raise ValueError("Позиция не найдена или находится в архиве")
@@ -36,7 +37,7 @@ def _plants(conn: sqlite3.Connection, plant_ids) -> list[sqlite3.Row]:
 def _passport_lines(row) -> list[str]:
     if not row["passport_verified"]:
         return []
-    return [f"- {label}: {row[key].strip()}" for key, label in PASSPORT_FIELDS if (row[key] or "").strip()]
+    return [f"- {label}: {row['passport_' + key].strip()}" for key, label in PASSPORT_FIELDS if (row["passport_" + key] or "").strip()]
 
 
 def _facts(kind: str, rows) -> str:

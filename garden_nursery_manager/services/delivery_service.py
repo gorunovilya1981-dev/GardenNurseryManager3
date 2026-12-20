@@ -81,7 +81,7 @@ class DeliveryService:
                 "ON CONFLICT(post_id,platform) DO UPDATE SET status='sending',mode='api',error=NULL,"
                 "attempts=attempts+1,updated_at=CURRENT_TIMESTAMP", (post_id, platform, guid))
         try:
-            result = publisher.publish(post["body"], post["photos"], guid)
+            result = publisher.publish(self.content.version_text(post, platform), post["photos"], guid)
         except PublishError as exc:
             self._finish(post_id, platform, attempt, "unknown" if exc.unknown else "failed",
                          error=redact_secret(exc, getattr(publisher, "token", None)))

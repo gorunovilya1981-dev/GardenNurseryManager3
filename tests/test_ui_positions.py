@@ -1,16 +1,12 @@
 """Интерфейс этапа 1: форма позиции, быстрая продажа с источником, редактор заказа, импорт, отчёт."""
-import os
-import tempfile
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="gnm_ui_")
 
 import pytest
 from openpyxl import Workbook
 from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QMessageBox
 
 import main
-from tests.helpers import isolate_main_data
+from tests.helpers import isolate_main_data, wait_for_file_operation
 from garden_nursery_manager.domain import FORMS, POSITION_STATUSES
 from garden_nursery_manager.services.order_service import OrderService
 from garden_nursery_manager.services.quick_sale import quick_sale
@@ -20,14 +16,14 @@ PLANT = ("", "Мята Мама", "", "", "Мята", "", "", "р9", 5, 50.0, 60
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    QApplication.instance() or QApplication([])
+def window(tmp_path, monkeypatch, qapp):
     isolate_main_data(main, tmp_path, monkeypatch)
     for name in ("information", "warning", "critical"):
         monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
     w = main.Main()
     yield w
-    w.close()
+    from tests.helpers import dispose_window
+    dispose_window(w, qapp)
 
 
 def test_plant_form_has_form_combo_status_and_species(window):
@@ -125,7 +121,9 @@ def test_import_positions_button_adds_cards(window, tmp_path, monkeypatch):
     wb.save(path)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), "Excel (*.xlsx)")))
     window.import_positions_xlsx()
+    wait_for_file_operation(window)
     window.import_positions_xlsx()  # повторный импорт ничего не дублирует
+    wait_for_file_operation(window)
     plants = window.db.plants()
     assert [(p["name"], p["pot"], p["price_kop"], p["status"]) for p in plants] == [("Мята Аврора", "р9", 65000, "уточнить")]
     assert window.cat.rowCount() == 1
@@ -164,6 +162,7 @@ def test_excel_import_stops_if_backup_fails(window, tmp_path, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), "Excel (*.xlsx)")))
     monkeypatch.setattr(main, "backup", lambda: None)
     window.import_positions_xlsx()
+    wait_for_file_operation(window)
     assert not window.db.plants()
 
 
@@ -179,3 +178,131 @@ def test_failed_position_save_does_not_leave_copied_photo(window, tmp_path, monk
     window._save_position_form(form)
     assert source.is_file() and not list(photos.iterdir())
     assert len(window.db.plants()) == 1
+
+
+def test_order_dialog_adds_catalog_position_and_free_line(window, monkeypatch):
+    from garden_nursery_manager.ui.pages.orders_page import AddItemDialog
+    empty = AddItemDialog(window.db.c, window)
+    assert empty.plant.count() == 1
+    window.db.save(PLANT)
+    plant = window.db.plants()[0]
+    service = OrderService(window.db.c)
+    oid = service.create()
+    editor = OrderEditor(window.db.c, service, oid, window)
+
+    def select_catalog(dialog):
+        dialog.plant.setCurrentIndex(1)
+        assert "доступно 5" in dialog.plant.currentText()
+        assert dialog.name.text() == plant["name"] and dialog.pot.text() == plant["pot"]
+        assert dialog.price.value() == 600 and dialog.cost.value() == 50
+        return True
+
+    monkeypatch.setattr(AddItemDialog, "exec", select_catalog)
+    editor.add_item()
+    assert service.get_items(oid)[0]["plant_id"] == plant["id"]
+
+    def select_free(dialog):
+        dialog.name.setText("Услуга")
+        dialog.price.setValue(20)
+        return True
+
+    monkeypatch.setattr(AddItemDialog, "exec", select_free)
+    editor.add_item()
+    assert service.get_items(oid)[1]["plant_id"] is None
+
+
+@pytest.mark.parametrize("purchase", [False, True])
+def test_shipment_archive_and_return_reactivates_position_and_cost(window, purchase):
+    plant_data = list(PLANT)
+    plant_data[8:11] = [1, 100, 200]
+    window.db.save(tuple(plant_data))
+    pid = window.db.plants()[0]["id"]
+    service = OrderService(window.db.c)
+    oid = service.create()
+    service.add_item(oid, {"plant_id": pid, "name": "Мята", "qty": 1,
+                           "unit_price_kop": 20000, "unit_cost_kop": 10000})
+    for status in ("confirmed", "assembled", "shipped"):
+        service.transition(oid, status)
+    if purchase:
+        window.db.move(pid, "PURCHASE", 1, 300, 0, "Поступление")
+    else:
+        window.db.archive(pid)
+        assert not window.db.plants()
+    service.transition(oid, "cancelled")
+    plant = window.db.plants()[0]
+    assert (plant["qty"], plant["cost_kop"], plant["is_archived"]) == ((2, 20000, 0) if purchase else (1, 10000, 0))
+    assert window.db.summary()["cost"] == (400 if purchase else 100)
+    with pytest.raises(ValueError):
+        service.stock.return_shipped(oid)
+    assert [row["cost_kop"] for row in window.db.c.execute("SELECT cost_kop FROM moves WHERE order_id=? ORDER BY id", (oid,))] == [10000,10000]
+
+
+def test_status_transition_refreshes_stock_and_reports(window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    window.db.save(PLANT)
+    pid = window.db.plants()[0]["id"]
+    page = window.pages["Заказы"]
+    service = page.service
+    oid = service.create()
+    service.add_item(oid, {"plant_id": pid, "name": "Мята", "qty": 1, "unit_price_kop": 60000, "unit_cost_kop": 5000})
+    service.set_source(oid, "VK")
+    page.refresh()
+    for label in ("Подтверждён", "Собран", "Отгружен"):
+        page.table.selectRow(0)
+        monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, value=label, **k: (value, True)))
+        page.transition()
+    assert service.get_order(oid)["status"] == "shipped"
+    window.navigate("Склад")
+    assert window.st.item(0, 3).text() == "4"
+    window.navigate("Главная")
+    assert window.metrics[1].text() == "1"
+    window.navigate("Отчёты")
+    assert any(window.sources_table.item(i,0).text() == "VK" and window.sources_table.item(i,1).text() == "1" for i in range(window.sources_table.rowCount()))
+
+
+@pytest.mark.parametrize("internal", [False, True])
+def test_print_actions_pass_chosen_invoice_variant(window, monkeypatch, internal):
+    from PySide6.QtWidgets import QInputDialog
+    from garden_nursery_manager.printing.order_print import OrderPrintService
+    page = window.pages["Заказы"]
+    oid = page.service.create()
+    page.refresh()
+    page.table.selectRow(0)
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: (("Внутренняя" if internal else "Клиентская"), True)))
+    calls=[]
+    for method in ("preview", "print_dialog", "choose_and_save_pdf"):
+        monkeypatch.setattr(OrderPrintService, method, lambda self, order_id, parent, internal=False, method=method: calls.append((method, order_id, internal)))
+    page.preview_order(); page.print_order(); page.export_pdf()
+    assert calls == [(method, oid, internal) for method in ("preview", "print_dialog", "choose_and_save_pdf")]
+
+
+def test_backup_worker_processes_events_and_prevents_overlapping_operations(window, monkeypatch):
+    from threading import Event
+    from PySide6.QtCore import QTimer
+    from PySide6.QtTest import QTest
+    ready, release = Event(), Event()
+    calls=[]
+    def slow_backup(*args):
+        calls.append(1)
+        ready.set()
+        assert release.wait(5)
+        raise ValueError("test failure")
+    original_backup = main.create_backup
+    monkeypatch.setattr(main, "create_backup", slow_backup)
+    messages=[]
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a: messages.append(a[2])))
+    window.make_backup()
+    try:
+        assert ready.wait(2)
+        fired=[]
+        QTimer.singleShot(0, lambda: fired.append(True))
+        QTest.qWait(20)
+        assert fired and window.statusBar().currentMessage() and not window.centralWidget().isEnabled()
+        window.make_backup()
+        assert len(calls) == 1
+        assert not window.close()
+    finally:
+        release.set()
+        wait_for_file_operation(window)
+    assert window.centralWidget().isEnabled() and "test failure" in messages
+    monkeypatch.setattr(main, "create_backup", original_backup)

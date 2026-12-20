@@ -1,7 +1,7 @@
 """Публикации (черновики): создание, правка, утверждение, архив."""
 import sqlite3
 from datetime import date
-from ..domain import MAX_POST_LENGTH, MAX_POST_PHOTOS, POST_KINDS
+from ..domain import MAX_POST_LENGTH, MAX_POST_PHOTOS, POST_KINDS, PLATFORMS
 
 
 def _check_date(value):
@@ -61,7 +61,7 @@ class ContentService:
             self._store_links(post_id, ids, paths)
         return post_id
 
-    def update(self, post_id: int, body=None, plan_date="", plant_ids=None, photos=None, topic=None) -> None:
+    def update(self, post_id: int, body=None, plan_date="", plant_ids=None, photos=None, topic=None, versions=None) -> None:
         """Меняет черновик. plan_date="" означает «не менять», None — «убрать дату»."""
         with self.conn:
             if not self.conn.in_transaction:
@@ -79,6 +79,17 @@ class ContentService:
                 self.conn.execute("UPDATE posts SET plan_date=? WHERE id=?", (_check_date(plan_date), post_id))
             if topic is not None:
                 self.conn.execute("UPDATE posts SET topic=? WHERE id=?", (topic.strip(), post_id))
+            if versions is not None:
+                for platform, text in versions.items():
+                    if platform not in PLATFORMS:
+                        raise ValueError("Неизвестная площадка")
+                    if len(text) > MAX_POST_LENGTH:
+                        raise ValueError(f"{PLATFORMS[platform]}: текст длиннее {MAX_POST_LENGTH} знаков")
+                    if text.strip():
+                        self.conn.execute("INSERT INTO post_versions(post_id,platform,body) VALUES(?,?,?) "
+                                          "ON CONFLICT(post_id,platform) DO UPDATE SET body=excluded.body", (post_id,platform,text))
+                    else:
+                        self.conn.execute("DELETE FROM post_versions WHERE post_id=? AND platform=?", (post_id,platform))
             self._store_links(post_id, ids, paths)
             self.conn.execute("UPDATE posts SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (post_id,))
 
@@ -86,7 +97,12 @@ class ContentService:
         data = dict(self._row(post_id))
         data["plant_ids"] = [r[0] for r in self.conn.execute("SELECT plant_id FROM post_plants WHERE post_id=? ORDER BY rowid", (post_id,))]
         data["photos"] = [r[0] for r in self.conn.execute("SELECT path FROM post_photos WHERE post_id=? ORDER BY sort_order,id", (post_id,))]
+        data["versions"] = dict(self.conn.execute("SELECT platform,body FROM post_versions WHERE post_id=?", (post_id,)))
         return data
+
+    @staticmethod
+    def version_text(post: dict, platform: str) -> str:
+        return post.get("versions", {}).get(platform, post["body"])
 
     def list_posts(self, status: str | None = None, date_from=None, date_to=None, include_archived: bool = False) -> list[dict]:
         sql, args = "SELECT * FROM posts WHERE 1=1", []
@@ -117,6 +133,10 @@ class ContentService:
             raise ValueError("Текст публикации пуст")
         if len(data["body"]) > MAX_POST_LENGTH:
             raise ValueError(f"Текст длиннее {MAX_POST_LENGTH} знаков")
+        for platform in PLATFORMS:
+            text = self.version_text(data, platform)
+            if not text.strip() or len(text) > MAX_POST_LENGTH:
+                raise ValueError(f"{PLATFORMS[platform]}: недопустимый текст публикации")
         lost = [r[0] for r in self.conn.execute(
             "SELECT p.name FROM plants p JOIN post_plants l ON l.plant_id=p.id WHERE l.post_id=? AND p.status='утрачена'", (data["id"],))]
         if lost:

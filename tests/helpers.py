@@ -39,3 +39,29 @@ def isolate_main_data(main, tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB", tmp_path / "data" / "nursery.sqlite3")
     monkeypatch.setattr(main, "PHOTOS", tmp_path / "photos")
     monkeypatch.setattr(main, "BACKUPS", tmp_path / "backups")
+
+
+def wait_for_file_operation(window):
+    from time import monotonic, sleep
+    from PySide6.QtWidgets import QApplication
+    deadline = monotonic() + 15
+    while window._file_worker is not None and monotonic() < deadline:
+        sleep(0.01)
+        QApplication.processEvents()
+    assert window._file_worker is None
+
+
+def dispose_window(window, app):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    wait_for_file_operation(window)
+    if not window._database_closed:
+        # Тесты ошибок могут оставить некорректный черновик. Убираем его из
+        # редактора после проверок, чтобы закрытие не показывало диалог.
+        page = window.pages["Контент"]
+        page.current_id = None
+        window.close()
+        wait_for_file_operation(window)
+        assert window._database_closed
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()

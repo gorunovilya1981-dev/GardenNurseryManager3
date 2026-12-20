@@ -55,7 +55,9 @@ class VkPublisher:
         import requests
         try:
             response = self.session.post(f"{self.api_base}/{method}", data={**params, "access_token": self.token, "v": API_VERSION},
-                                         timeout=self._timeouts())
+                                         timeout=self._timeouts(), allow_redirects=False)
+            if 300 <= response.status_code < 400:
+                raise PublishError("VK вернул перенаправление: проверьте адрес API")
             payload = response.json()
         except requests.RequestException as exc:
             raise PublishError(f"Нет связи с VK: {self._clean(exc)}") from None
@@ -81,8 +83,11 @@ class VkPublisher:
         try:
             with file.open("rb") as stream:
                 mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-                uploaded = self.session.post(upload_url, files={"photo": (file.name, stream, mime)},
-                                             timeout=(CONNECT_TIMEOUT, 120)).json()
+                response = self.session.post(upload_url, files={"photo": (file.name, stream, mime)},
+                                             timeout=(CONNECT_TIMEOUT, 120), allow_redirects=False)
+                if 300 <= response.status_code < 400:
+                    raise PublishError("VK вернул перенаправление при загрузке фото")
+                uploaded = response.json()
         except (requests.RequestException, ValueError) as exc:
             raise PublishError(f"Не удалось загрузить фото «{file.name}»: {self._clean(exc)}") from None
         if not uploaded.get("photo") or not uploaded.get("server") or not uploaded.get("hash"):
@@ -113,11 +118,13 @@ class VkPublisher:
             params["attachments"] = ",".join(attachments)
         try:
             response = self.session.post(f"{self.api_base}/wall.post", data={**params, "access_token": self.token, "v": API_VERSION},
-                                         timeout=self._timeouts())
+                                         timeout=self._timeouts(), allow_redirects=False)
         except requests.ConnectTimeout as exc:
             raise PublishError(f"Нет связи с VK: {self._clean(exc)}") from None  # запрос не ушёл: записи нет
         except requests.RequestException as exc:
             raise PublishError(f"Связь с VK оборвалась во время публикации: {self._clean(exc)}", unknown=True) from None
+        if 300 <= response.status_code < 400:
+            raise PublishError("VK вернул перенаправление при публикации: проверьте стену", unknown=True)
         if response.status_code >= 500:
             raise PublishError(f"Ошибка сервера VK (код {response.status_code})", unknown=True)
         try:

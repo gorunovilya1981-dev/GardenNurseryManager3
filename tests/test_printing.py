@@ -13,17 +13,14 @@ def test_amount_in_words_rejects_negative_values():
         amount_in_words(-1)
 
 
-def test_print_uses_historical_customer_and_final_line_amount(tmp_path):
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
+def test_print_uses_historical_customer_and_final_line_amount(tmp_path, qapp):
     from PySide6.QtGui import QPageSize
     from garden_nursery_manager.printing.order_print import OrderPrintService
     from garden_nursery_manager.services.customer_service import CustomerService
     from garden_nursery_manager.services.order_service import OrderService
     from tests.helpers import full_database
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     conn = full_database(tmp_path)
     customers = CustomerService(conn)
     cid = customers.save({"full_name": "Первый покупатель", "phone": "+70000000000"})
@@ -41,6 +38,7 @@ def test_print_uses_historical_customer_and_final_line_amount(tmp_path):
         assert "Первый покупатель" in content and "Другой покупатель" not in content
         assert "Форма поставки" in content and "корень 3–5 почек" in content
         assert "180.00 ₽" in content and "20.00 ₽" in content
+        assert ("Закупка" in content and "Прибыль*" in content) == internal
         assert document.pageCount() == 1
         path = tmp_path / f"order-{internal}.pdf"
         printer.save_pdf(oid, str(path), internal)
@@ -48,15 +46,12 @@ def test_print_uses_historical_customer_and_final_line_amount(tmp_path):
     conn.close()
 
 
-def test_long_order_document_spans_multiple_a4_pages(tmp_path):
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
+def test_long_order_document_spans_multiple_a4_pages(tmp_path, qapp):
     from garden_nursery_manager.printing.order_print import OrderPrintService
     from garden_nursery_manager.services.order_service import OrderService
     from tests.helpers import full_database
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     conn = full_database(tmp_path)
     orders = OrderService(conn)
     oid = orders.create()

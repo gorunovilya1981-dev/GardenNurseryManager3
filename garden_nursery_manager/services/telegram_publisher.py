@@ -58,7 +58,7 @@ class TelegramPublisher:
         import requests
         try:
             response = self.session.post(f"{self.api_base}/bot{self.token}/{method}", data=data, files=files,
-                                         timeout=timeout or (CONNECT_TIMEOUT, READ_TIMEOUT))
+                                         timeout=timeout or (CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False)
         except requests.ConnectTimeout as exc:
             raise PublishError(f"Нет связи с Telegram: {self._clean(exc)}") from None
         except requests.RequestException as exc:
@@ -66,6 +66,8 @@ class TelegramPublisher:
             if send:
                 raise PublishError(f"Связь с Telegram оборвалась во время отправки: {text}", unknown=True) from None
             raise PublishError(f"Нет связи с Telegram: {text}") from None
+        if 300 <= response.status_code < 400:
+            raise PublishError("Telegram вернул перенаправление: проверьте адрес API", unknown=send)
         if response.status_code >= 500:
             raise PublishError(f"Ошибка сервера Telegram (код {response.status_code})", unknown=send)
         try:
