@@ -416,7 +416,7 @@ class Main(QMainWindow):
             "Перед заменой будет создана дополнительная резервная копия. "
             "Приложение закроется; после восстановления его нужно запустить снова. Продолжить?"
         )
-        if answer!=QMessageBox.StandardButton.Yes or not self.pages["Контент"]._autosave():
+        if answer!=QMessageBox.StandardButton.Yes or not self.pages["Контент"].autosave():
             return
         # SQLite используется только из своего потока. Закрываем текущее соединение
         # до замены файла; резервирование и WAL checkpoint выполнит сервис.
@@ -595,7 +595,7 @@ class Main(QMainWindow):
             return
         if not self._database_closed:
             e.ignore()
-            if not self.pages["Контент"]._autosave():
+            if not self.pages["Контент"].autosave():
                 return
             self._start_file_operation("Резервная копия при закрытии", lambda: create_backup(DB, BACKUPS, PHOTOS),
                                        lambda _: self._close_database(), self._close_database)
