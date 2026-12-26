@@ -87,7 +87,7 @@ class DBStore:
     def save(self,d: tuple[str | int | float, ...],i=None,status=None,species=None):
         sku = str(d[0]).strip() or None
         name = str(d[1] or "")
-        pot = str(d[7]) if d[7] is not None else None
+        pot = str(d[7])
         if not name.strip():
             raise ValueError("Укажите название позиции")
         if status is not None and status not in POSITION_STATUSES:
