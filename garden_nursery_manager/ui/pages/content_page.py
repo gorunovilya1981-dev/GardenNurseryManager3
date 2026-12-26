@@ -864,7 +864,7 @@ class ContentPage(QWidget):
 
     # ---------- обновление ----------
     def change_status_filter(self, index):
-        if not self._autosave():
+        if not self.autosave():
             self.status_filter.blockSignals(True)
             self.status_filter.setCurrentIndex(self._previous_filter)
             self.status_filter.blockSignals(False)
@@ -873,7 +873,7 @@ class ContentPage(QWidget):
         self.refresh_posts()
 
     def refresh(self):
-        if self._autosave():
+        if self.autosave():
             self.refresh_posts()
         self.refresh_calendar()
         self.refresh_passports()
@@ -971,7 +971,7 @@ class ContentPage(QWidget):
         row = _selected(self.posts_table, self.posts_model)
         if row is None:
             return
-        if self.current_id not in (None, row["id"]) and not self._autosave():
+        if self.current_id not in (None, row["id"]) and not self.autosave():
             index = next(i for i, item in enumerate(self.posts_model.rows) if item["id"] == self.current_id)
             selection = self.posts_table.selectionModel()
             selection.blockSignals(True)
@@ -1013,7 +1013,7 @@ class ContentPage(QWidget):
             self.photos_list.addItem(Path(path).name)
 
     def new_draft(self, day: date | None = None):
-        if not self._autosave():
+        if not self.autosave():
             return
         dialog = NewDraftDialog(self, day)
         if not dialog.exec():
@@ -1108,7 +1108,7 @@ class ContentPage(QWidget):
                             plant_ids=self.editor_plants, photos=self.editor_photos, topic=self.topic.text(),
                             versions={platform: editor.toPlainText() for platform, editor in self.version_edits.items()})
 
-    def _autosave(self):
+    def autosave(self) -> bool:
         """Сохраняет черновик перед сменой редактора; при ошибке оставляет его открытым."""
         if self.current_id is None or not self.buttons["save"].isEnabled():
             return True
@@ -1150,7 +1150,7 @@ class ContentPage(QWidget):
 
     def archive(self):
         if self.current_id and QMessageBox.question(self, "В архив", "Отправить публикацию в архив?") == QMessageBox.StandardButton.Yes:
-            if self._autosave():
+            if self.autosave():
                 self._transition(self.content.archive)
 
     def delete(self):
@@ -1226,7 +1226,7 @@ class ContentPage(QWidget):
         self._delivery_worker = None
         self.delivery_progress.clear()
         self.delivery_progress.hide()
-        if self._autosave():
+        if self.autosave():
             self.refresh_posts()
         self.set_delivery_state(self.delivery_post_id)
         if worker.error:
