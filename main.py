@@ -85,6 +85,7 @@ class DBStore:
         else:
             self.c.execute("RELEASE dbstore_write")
     def save(self,d: tuple[str | int | float, ...],i=None,status=None,species=None):
+        sku = str(d[0]).strip() or None
         if not str(d[1] or "").strip():
             raise ValueError("Укажите название позиции")
         if status is not None and status not in POSITION_STATUSES:
@@ -106,13 +107,13 @@ class DBStore:
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
                         "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,price_kop=?,photo=?,notes=? WHERE id=?",
-                        (d[0].strip() or None,d[1],d[2],d[3],d[4],d[5],d[6],d[7],money_to_kopecks(d[10])/100,money_to_kopecks(d[10]),d[11],d[12],i),
+                        (sku,d[1],d[2],d[3],d[4],d[5],d[6],d[7],money_to_kopecks(d[10])/100,money_to_kopecks(d[10]),d[11],d[12],i),
                     )
                 else:
                     initial_qty = initial_stock_quantity(d[8])
                     self.c.execute(
                         "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?)",
-                        (d[0].strip() or None,*d[1:8],money_to_kopecks(d[9])/100,money_to_kopecks(d[10])/100,d[11],d[12]),
+                        (sku,*d[1:8],money_to_kopecks(d[9])/100,money_to_kopecks(d[10])/100,d[11],d[12]),
                     )
                     plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
                     initial_cost_kop = money_to_kopecks(d[9])

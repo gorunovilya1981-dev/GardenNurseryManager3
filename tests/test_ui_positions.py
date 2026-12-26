@@ -26,6 +26,21 @@ def window(tmp_path, monkeypatch, qapp):
     dispose_window(w, qapp)
 
 
+def test_save_numeric_sku_as_text(window):
+    window.db.save((0, *PLANT[1:]))
+    plant = window.db.plants()[0]
+    assert plant["sku"] == "0"
+
+    window.db.save((12.5, *PLANT[1:]), plant["id"])
+    assert window.db.get(plant["id"])["sku"] == "12.5"
+
+    window.db.save((" 0012 ", *PLANT[1:]), plant["id"])
+    assert window.db.get(plant["id"])["sku"] == "0012"
+
+    window.db.save(("  ", *PLANT[1:]), plant["id"])
+    assert window.db.get(plant["id"])["sku"] is None
+
+
 def test_plant_form_has_form_combo_status_and_species(window):
     window.db.save(PLANT, status="в наличии", species="Мята Мама")
     plant = window.db.plants()[0]
