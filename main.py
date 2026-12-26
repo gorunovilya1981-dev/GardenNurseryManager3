@@ -385,7 +385,9 @@ class Main(QMainWindow):
     def _start_file_operation(self, title, operation, on_success, on_error=None):
         self._file_worker = FileOperation(operation, self)
         self._file_callbacks = (title, on_success, on_error)
-        self.centralWidget().setEnabled(False)
+        central_widget = self.centralWidget()
+        if central_widget is not None:
+            central_widget.setEnabled(False)
         self.statusBar().showMessage(title + "…")
         self._file_worker.finished.connect(self._finish_file_operation)
         self._file_worker.start()
@@ -396,7 +398,9 @@ class Main(QMainWindow):
         title, on_success, on_error = self._file_callbacks
         self._file_worker = None
         self._file_callbacks = None
-        self.centralWidget().setEnabled(True)
+        central_widget = self.centralWidget()
+        if central_widget is not None:
+            central_widget.setEnabled(True)
         self.statusBar().clearMessage()
         if worker.error is not None:
             QMessageBox.warning(self, title, worker.error)
