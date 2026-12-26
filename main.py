@@ -342,12 +342,15 @@ class Main(QMainWindow):
         price=QDoubleSpinBox() if kind=="SALE" else None
         for money_input in (cost,price):
             if money_input is not None:money_input.setMaximum(1e9);money_input.setDecimals(2)
-        if kind=="SALE":price.setSpecialValueText("Из карточки")
+        if price is not None:
+            price.setSpecialValueText("Из карточки")
         self.ops[kind]={"combo":combo,"qty":qty,"cost":cost,"price":price,"note":note}
         form.addRow("Растение",combo);form.addRow("Количество",qty)
         if kind=="SALE":source=QComboBox();source.addItems(SOURCES);self.ops[kind]["source"]=source;form.addRow("Источник",source)
-        if kind=="PURCHASE":form.addRow("Закупка за шт., ₽",cost)
-        if kind=="SALE":form.addRow("Продажа за шт., ₽",price)
+        if cost is not None:
+            form.addRow("Закупка за шт., ₽",cost)
+        if price is not None:
+            form.addRow("Продажа за шт., ₽",price)
         form.addRow("Комментарий",note);btn=QPushButton("Провести операцию");form.addRow(btn);l.addWidget(f);l.addStretch()
         btn.clicked.connect(lambda:self.do_move_page(kind));return w
     def stock(self):
