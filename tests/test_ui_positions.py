@@ -26,6 +26,19 @@ def window(tmp_path, monkeypatch, qapp):
     dispose_window(w, qapp)
 
 
+def test_numeric_position_fields_and_inventory_totals(window):
+    empty = window.db.summary()
+    assert (empty["cost"], empty["value"]) == (0, 0)
+    data = ("", 123, *PLANT[2:7], 2, *PLANT[8:])
+    window.db.save(data)
+    plant = window.db.plants()[0]
+    assert (plant["name"], plant["pot"]) == ("123", "2")
+    window.db.save((*data[:7], 2.5, *data[8:]), plant["id"])
+    assert window.db.get(plant["id"])["pot"] == "2.5"
+    totals = window.db.summary()
+    assert (totals["cost"], totals["value"]) == (250, 3000)
+
+
 def test_save_numeric_sku_as_text(window):
     window.db.save((0, *PLANT[1:]))
     plant = window.db.plants()[0]
