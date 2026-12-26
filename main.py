@@ -127,7 +127,7 @@ class DBStore:
                 if species is not None:self.c.execute("UPDATE plants SET species_id=? WHERE id=?",(get_or_create_species(self.c,species,str(d[4]) or None),plant_id))
         except sqlite3.IntegrityError:
             raise ValueError("Артикул уже используется другой карточкой")
-    def move(self,i,k,n,c,p,note):
+    def move(self, i, k: str, n, c, p, note):
         if k not in ("PURCHASE","SALE","WRITE_OFF","OPENING_BALANCE"):
             raise ValueError("Неизвестный тип складской операции")
         try:
@@ -333,7 +333,7 @@ class Main(QMainWindow):
         row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);imp2=QPushButton("Импорт позиций (Excel)");imp2.setObjectName("secondary");imp2.clicked.connect(self.import_positions_xlsx);row.addWidget(imp2);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
         self.cat=QTableWidget(0,8);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Форма","Статус","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setColumnWidth(1,300);self.cat.horizontalHeader().setMinimumSectionSize(70);self.cat.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.cat.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
         row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Архивировать");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
-    def operation(self,kind,title):
+    def operation(self, kind: str, title):
         w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Быстрая продажа: создаёт заказ и проводит его до завершения","WRITE_OFF":"Списание растений"}[kind])
         f,v=self.card();form=QFormLayout();v.addLayout(form);combo=QComboBox();combo.setEditable(True);combo.setMinimumWidth(320)
         model=QStandardItemModel(combo);combo.setModel(model)  # модель со stable-id в UserRole: поиск по названию не сбивает выбор
@@ -519,9 +519,9 @@ class Main(QMainWindow):
                 self.refresh()
             except ValueError as exc:
                 QMessageBox.warning(self,"Архивация невозможна",str(exc))
-    def do_move_page(self,k):
+    def do_move_page(self, k: str):
         o=self.ops[k];self.do_move(k,o["combo"],o["qty"],o.get("cost"),o.get("price"),o["note"])
-    def do_move(self,k,combo,qty,cost,price,note):
+    def do_move(self, k: str, combo, qty, cost, price, note):
         try:
             pid=combo.currentData()
             if pid is None:
