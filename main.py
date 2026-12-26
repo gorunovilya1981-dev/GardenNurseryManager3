@@ -363,7 +363,15 @@ class Main(QMainWindow):
         self.order_report=QLabel();self.order_report.setWordWrap(True);l.addWidget(self.order_report)
         self.orders_report=QTableWidget(0,5);self.orders_report.setHorizontalHeaderLabels(["Заказ","Дата","Покупатель","Статус","Итого"]);self.orders_report.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.orders_report.horizontalHeader().setStretchLastSection(False);self.orders_report.setMaximumHeight(190);l.addWidget(self.orders_report)
         l.addWidget(QLabel("Заказы и выручка по источникам (отгруженные, доставленные, завершённые)"))
-        self.sources_table=QTableWidget(0,5);self.sources_table.setHorizontalHeaderLabels(["Источник","Заказов в этом году","Сумма в этом году","Заказов всего","Сумма всего"]);self.sources_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.sources_table.horizontalHeader().setStretchLastSection(False);[self.sources_table.setColumnWidth(c,w) for c,w in enumerate((260,170,170,130,150))];self.sources_table.horizontalHeader().setMinimumSectionSize(110);self.sources_table.setMaximumHeight(230);l.addWidget(self.sources_table)
+        self.sources_table=QTableWidget(0,5)
+        self.sources_table.setHorizontalHeaderLabels(["Источник","Заказов в этом году","Сумма в этом году","Заказов всего","Сумма всего"])
+        self.sources_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.sources_table.horizontalHeader().setStretchLastSection(False)
+        for column, width in enumerate((260, 170, 170, 130, 150)):
+            self.sources_table.setColumnWidth(column, width)
+        self.sources_table.horizontalHeader().setMinimumSectionSize(110)
+        self.sources_table.setMaximumHeight(230)
+        l.addWidget(self.sources_table)
         return w
     def backups(self):
         w,l=self.page();self.header(l,"Резервные копии","Автоматически при закрытии • хранится 30 копий")
