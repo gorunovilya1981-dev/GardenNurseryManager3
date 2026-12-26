@@ -86,7 +86,9 @@ class DBStore:
             self.c.execute("RELEASE dbstore_write")
     def save(self,d: tuple[str | int | float, ...],i=None,status=None,species=None):
         sku = str(d[0]).strip() or None
-        if not str(d[1] or "").strip():
+        name = str(d[1] or "")
+        pot = str(d[7]) if d[7] is not None else None
+        if not name.strip():
             raise ValueError("Укажите название позиции")
         if status is not None and status not in POSITION_STATUSES:
             raise ValueError("Неизвестный статус позиции")
@@ -94,26 +96,26 @@ class DBStore:
             with self._transaction():
                 plant_id=i
                 if not i:
-                    ensure_unique_position(self.c, d[1], d[7], species=species)
+                    ensure_unique_position(self.c, name, pot, species=species)
                 if i:
                     current=self.get(i)
                     if current is None:
                         raise ValueError("Растение не найдено")
                     current_species = self.species_of(current)
                     updated_species = current_species if species is None else species
-                    if position_identity_keys(current["name"], current["pot"], current_species) != position_identity_keys(d[1], d[7], updated_species):
-                        ensure_unique_position(self.c, d[1], d[7], i, updated_species)
+                    if position_identity_keys(current["name"], current["pot"], current_species) != position_identity_keys(name, pot, updated_species):
+                        ensure_unique_position(self.c, name, pot, i, updated_species)
                     if initial_stock_quantity(d[8]) != int(current["qty"] or 0):
                         raise ValueError("Изменение остатка выполняется через раздел складских операций")
                     self.c.execute(
                         "UPDATE plants SET sku=?,name=?,latin=?,variety=?,category=?,height=?,age=?,pot=?,price=?,price_kop=?,photo=?,notes=? WHERE id=?",
-                        (sku,d[1],d[2],d[3],d[4],d[5],d[6],d[7],money_to_kopecks(d[10])/100,money_to_kopecks(d[10]),d[11],d[12],i),
+                        (sku,name,*d[2:7],pot,money_to_kopecks(d[10])/100,money_to_kopecks(d[10]),d[11],d[12],i),
                     )
                 else:
                     initial_qty = initial_stock_quantity(d[8])
                     self.c.execute(
                         "INSERT INTO plants(sku,name,latin,variety,category,height,age,pot,qty,cost,price,photo,notes) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?)",
-                        (sku,*d[1:8],money_to_kopecks(d[9])/100,money_to_kopecks(d[10])/100,d[11],d[12]),
+                        (sku,name,*d[2:7],pot,money_to_kopecks(d[9])/100,money_to_kopecks(d[10])/100,d[11],d[12]),
                     )
                     plant_id = int(self.c.execute("SELECT last_insert_rowid()").fetchone()[0])
                     initial_cost_kop = money_to_kopecks(d[9])
@@ -181,7 +183,7 @@ class DBStore:
     def summary(self):
         inventory = dict(self.c.execute("SELECT COUNT(*) count,SUM(qty) qty,SUM(qty*cost_kop) cost,SUM(qty*price_kop) value FROM plants WHERE is_archived=0").fetchone())
         for key in ("cost", "value"):
-            inventory[key] = from_kopecks(inventory[key] or 0)
+            inventory[key] = from_kopecks(int(inventory[key] or 0))
         return inventory | sales_summary(self.c)
     def archive(self,i):
         with self._transaction():
