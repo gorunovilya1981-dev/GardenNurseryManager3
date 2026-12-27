@@ -75,6 +75,8 @@ class PassportDialog(QDialog):
         hint.setStyleSheet("color:#68776a")
         root.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -111,6 +113,8 @@ class NewDraftDialog(QDialog):
         form.addRow("Дата", self.day)
         form.addRow("Тема", self.topic)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Создать черновик")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -673,6 +677,9 @@ class ContentPage(QWidget):
         self.tabs.addTab(self._build_drafts(), "Черновики")
         self.tabs.addTab(self._build_calendar(), "Календарь недели")
         self.tabs.addTab(self._build_passports(), "Паспорта сортов")
+        from ..widgets.library_content import LibraryPage
+        self.library_page = LibraryPage(self)
+        self.tabs.addTab(self.library_page, "Библиотека")
         root.addWidget(self.tabs, 1)
         self.refresh()
 
@@ -700,6 +707,8 @@ class ContentPage(QWidget):
 
         self.editor = QWidget()
         form = QVBoxLayout(self.editor)
+        form.setContentsMargins(4, 2, 4, 2)
+        form.setSpacing(3)
         self.header_label = QLabel("Выберите черновик или создайте новый")
         self.header_label.setStyleSheet("font-weight:bold;color:#234b2b")
         form.addWidget(self.header_label)
@@ -780,12 +789,16 @@ class ContentPage(QWidget):
         self.deliveries_model = RecordsModel([("platform_label", "Площадка"), ("mode_label", "Режим"), ("status_label", "Статус"), ("detail", "Ссылка / ошибка")])
         self.deliveries_table = _table(self.deliveries_model)
         self.deliveries_table.setMaximumHeight(134)
-        self.deliveries_table.setColumnWidth(0, 100)
-        self.deliveries_table.setColumnWidth(1, 110)
-        self.deliveries_table.setColumnWidth(2, 150)
+        self.deliveries_table.setMinimumHeight(98)
+        self.deliveries_table.horizontalHeader().setStyleSheet("QHeaderView::section {padding: 4px;}")
+        self.deliveries_table.verticalHeader().setDefaultSectionSize(24)
+        self.deliveries_table.setColumnWidth(0, 90)
+        self.deliveries_table.setColumnWidth(1, 80)
+        self.deliveries_table.setColumnWidth(2, 120)
         form.addWidget(self.deliveries_table)
         self.delivery_buttons = {}
         line = QHBoxLayout()
+        manual_line = QHBoxLayout()
         for key, label, slot in (("publish", "Опубликовать", self.publish_selected), ("all", "Везде", self.publish_everywhere),
                                  ("manual", "Вручную: подготовить", self.prepare_manual), ("mark", "Вручную: отметить…", self.mark_published)):
             button = QPushButton(label)
@@ -793,7 +806,7 @@ class ContentPage(QWidget):
                 button.setObjectName("secondary")
             button.clicked.connect(lambda _=False, s=slot: s())
             self.delivery_buttons[key] = button
-            line.addWidget(button)
+            (manual_line if key in ("manual", "mark") else line).addWidget(button)
         settings_button = QPushButton("Настройки площадок")
         settings_button.setObjectName("secondary")
         menu = QMenu(settings_button)
@@ -804,6 +817,8 @@ class ContentPage(QWidget):
         line.addWidget(settings_button)
         line.addStretch()
         form.addLayout(line)
+        manual_line.addStretch()
+        form.addLayout(manual_line)
         layout.addWidget(self.editor, 3)
         self.set_editor_state(None)
         return page
@@ -851,7 +866,9 @@ class ContentPage(QWidget):
         priority = QPushButton("Приоритет: вкл / выкл")
         priority.setObjectName("secondary")
         priority.clicked.connect(self.toggle_priority)
-        for widget in (self.passport_search, self.only_priority, open_button, priority):
+        materials = QPushButton("Материалы")
+        materials.clicked.connect(self.open_materials)
+        for widget in (self.passport_search, self.only_priority, open_button, materials, priority):
             bar.addWidget(widget, 1 if widget is self.passport_search else 0)
         layout.addLayout(bar)
         self.passports_model = RecordsModel([("name", "Растение"), ("category", "Категория"), ("positions", "Позиций"),
@@ -927,6 +944,24 @@ class ContentPage(QWidget):
         self.passports_model.set_rows(rows)
 
     # ---------- паспорта ----------
+    def open_materials(self):
+        from ..widgets.plant_library import open_card
+        row = _selected(self.passports_table, self.passports_model)
+        open_card(self, self.conn, row["id"] if row else None, self)
+
+    def show_library_post(self, post_id):
+        post = self.content.get(post_id)
+        self.current_id = post_id
+        index = self.status_filter.findData("archived") if post["status"] == "archived" else 0
+        self.status_filter.blockSignals(True)
+        self.status_filter.setCurrentIndex(index)
+        self.status_filter.blockSignals(False)
+        self._previous_filter = index
+        self.tabs.setCurrentIndex(0)
+        self.text_tabs.setCurrentIndex(0)
+        self.refresh_posts()
+        self.refresh_calendar()
+
     def open_passport(self):
         row = _selected(self.passports_table, self.passports_model)
         if row and PassportDialog(self.conn, row["id"], self).exec():

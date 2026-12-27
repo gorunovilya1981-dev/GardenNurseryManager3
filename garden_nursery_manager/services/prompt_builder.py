@@ -65,6 +65,11 @@ def _facts(kind: str, rows) -> str:
     return "\n\n".join(blocks)
 
 
+def position_facts(conn: sqlite3.Connection, plant_id: int) -> str:
+    """Форма и проверенные сведения без цен для текстов библиотеки."""
+    return _facts("useful", _plants(conn, [plant_id]))
+
+
 def build_prompt(conn: sqlite3.Connection, kind: str, plant_ids=(), topic: str = "", settings: dict | None = None) -> str:
     """Возвращает готовый запрос. Бросает ValueError, если публикацию такого типа создавать нельзя."""
     if kind not in POST_KINDS:

@@ -11,6 +11,7 @@ from garden_nursery_manager.db.connection import Database
 from garden_nursery_manager.services.secret_store import KeyringSecretStore
 from garden_nursery_manager.services.csv_service import csv_safe_cell
 from garden_nursery_manager.ui.pages.content_page import ContentPage
+from garden_nursery_manager.ui.widgets.plant_library import open_card, catalog_covers
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
@@ -197,7 +198,7 @@ class DBStore:
         # LEFT JOIN: история операций сохраняется после архивирования карточки
         return self.c.execute("SELECT moves.*,COALESCE(order_items.name_snapshot,plants.name) name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id LEFT JOIN order_items ON order_items.id=moves.order_item_id ORDER BY moves.id DESC").fetchall()
 
-STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
+STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QFrame#side QLabel{color:#d5e8d9}QFrame#side QLabel#brand{font-size:15pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#nav:checked{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QPushButton:disabled,QPushButton#secondary:disabled{background:#e0e5e0;color:#58675b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
 
 KINDS={"PURCHASE":"Поступление","SALE":"Продажа","RETURN":"Возврат","WRITE_OFF":"Списание","OPENING_BALANCE":"Начальный остаток"}
 
@@ -292,7 +293,7 @@ class Main(QMainWindow):
         self.sources_table=None
         central=QWidget();h=QHBoxLayout(central);h.setContentsMargins(0,0,0,0);h.setSpacing(0)
         side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
-        brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
+        brand=QLabel("Garden Nursery\nManager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
         self.stack=QStackedWidget();self.pages={};self.navButtons=[];self.ops={}
         titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Контент","Отчёты","Резервные копии","Настройки"]
         for t in titles:
@@ -321,7 +322,8 @@ class Main(QMainWindow):
         self.navigate("Заказы")
     def navigate(self,t):
         self.stack.setCurrentWidget(self.pages[t])
-        for b in self.navButtons:b.setProperty("active",b.text().strip()==t);b.style().polish(b)
+        for b in self.navButtons:
+            b.setChecked(b.text().strip() == t)
     def dashboard(self):
         w,l=self.page();self.header(l,"Главная","Обзор питомника • локальные данные • RUB")
         grid=QGridLayout();l.addLayout(grid);self.metrics=[]
@@ -335,7 +337,18 @@ class Main(QMainWindow):
         w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
         row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);imp2=QPushButton("Импорт позиций (Excel)");imp2.setObjectName("secondary");imp2.clicked.connect(self.import_positions_xlsx);row.addWidget(imp2);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
         self.cat=QTableWidget(0,8);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Форма","Статус","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setColumnWidth(1,300);self.cat.horizontalHeader().setMinimumSectionSize(70);self.cat.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.cat.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
-        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Архивировать");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
+        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Архивировать");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d)
+        materials = QPushButton("Материалы растения")
+        materials.clicked.connect(self.open_materials)
+        row.addWidget(materials)
+        row.addStretch();l.addLayout(row);return w
+
+    def open_materials(self):
+        plant = self.db.get(self.selected())
+        open_card(self, self.db.c, plant["species_id"] if plant else None,
+                  self.pages["Контент"], plant["id"] if plant else None)
+        self.refresh_catalog()
+
     def operation(self, kind: str, title):
         w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Быстрая продажа: создаёт заказ и проводит его до завершения","WRITE_OFF":"Списание растений"}[kind])
         f,v=self.card();form=QFormLayout();v.addLayout(form);combo=QComboBox();combo.setEditable(True);combo.setMinimumWidth(320)
@@ -457,7 +470,11 @@ class Main(QMainWindow):
                 table.setItem(r,c,it)
             if table.item(r,0):table.item(r,0).setData(Qt.ItemDataRole.UserRole,x["id"])
     def refresh_catalog(self):
-        if hasattr(self,"cat"):self.rows(self.cat,self.db.plants(self.search.text()),lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["status"],p["qty"],rub(from_kopecks(p["cost_kop"])),rub(from_kopecks(p["price_kop"]))])
+        if not hasattr(self, "cat"):
+            return
+        plants = self.db.plants(self.search.text())
+        self.rows(self.cat,plants,lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["status"],p["qty"],rub(from_kopecks(p["cost_kop"])),rub(from_kopecks(p["price_kop"]))])
+        catalog_covers(self.db.c, self.cat, plants)
     def selected(self):
         r=self.cat.currentRow()
         return self.cat.item(r,0).data(Qt.ItemDataRole.UserRole) if r>=0 and self.cat.item(r,0) else None

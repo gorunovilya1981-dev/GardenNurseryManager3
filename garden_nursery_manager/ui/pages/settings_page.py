@@ -18,7 +18,14 @@ class SettingsPage(QWidget):
         root = QVBoxLayout(self)
         title = QLabel("Настройки")
         title.setStyleSheet("font-size:20pt;font-weight:bold;color:#234b2b")
-        root.addWidget(title)
+        from ..widgets.plant_library import configure
+        from PySide6.QtWidgets import QHBoxLayout
+        header = QHBoxLayout()
+        header.addWidget(title, 1)
+        library = QPushButton("Библиотека контента…")
+        library.clicked.connect(lambda: configure(self, conn))
+        header.addWidget(library)
+        root.addLayout(header)
         form = QFormLayout()
         root.addLayout(form)
         self.inputs = {}
