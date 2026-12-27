@@ -135,7 +135,9 @@ class LibraryPage(QWidget):
 def position_picker(db, sid, preferred):
     combo = QComboBox()
     for p in positions(db, sid):
-        combo.addItem(" • ".join(str(x) for x in (p["name"], p["pot"], p["sku"], p["status"]) if x), p["id"])
+        label = " • ".join(str(x) for x in (p["pot"] or "Без формы", p["status"], p["sku"] or f"№ {p['id']}") if x)
+        combo.addItem(label, p["id"])
+        combo.setItemData(combo.count()-1, f"{p['name']} • {label}", Qt.ItemDataRole.ToolTipRole)
     if combo.findData(preferred) >= 0:
         combo.setCurrentIndex(combo.findData(preferred))
     elif combo.count() > 1:
@@ -150,7 +152,11 @@ class CardContent:
         self.db, self.sid = content.conn, card.sid
         self.post_id = None
         self.position = position_picker(self.db, self.sid, preferred)
-        self.position.setMaximumWidth(325)
+        self.position.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.position.setMinimumContentsLength(18)
+        self.position.setEnabled(self.position.count() > 0)
+        if not self.position.count():
+            self.position.setPlaceholderText("Нет активных позиций")
         bar = line(card.layout())
         bar.addWidget(self.position, 1)
         button(bar, "Помощник ИИ", lambda: attempt(card, self.assistant))
@@ -239,7 +245,7 @@ class CardContent:
                     path = child(self.card.folder / "Фото", name)
                     if path.is_file():
                         files.append(path)
-            label = self.position.currentText()
+            label = self.position.currentData(Qt.ItemDataRole.ToolTipRole)
             dialog.topic.setText(get_passport(self.db, self.sid)["name"])
             source = QComboBox()
             source.addItem("Без текста")
@@ -313,6 +319,8 @@ class Assistant(QDialog):
         self.task.addItems(list(TASKS))
         bar.addWidget(self.task)
         self.source = QComboBox()
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.source.setMinimumContentsLength(16)
         self.source.addItem("Не добавлять текст")
         names = bridge.card.names
         self.source.addItems([names.itemText(i) for i in range(names.count())])
@@ -323,7 +331,9 @@ class Assistant(QDialog):
         self.source.currentIndexChanged.connect(self.prompt.clear)
         self.task.currentIndexChanged.connect(self.prompt.clear)
         layout.addWidget(self.prompt)
-        button(layout, "Скопировать запрос", self.copy)
+        copy_button = button(layout, "Скопировать запрос", self.copy)
+        copy_button.setEnabled(False)
+        self.prompt.textChanged.connect(lambda: copy_button.setEnabled(bool(self.prompt.toPlainText())))
         layout.addWidget(QLabel("2. Вставьте ответ, проверьте факты и отредактируйте результат."))
         self.answer = QPlainTextEdit()
         self.answer.setPlaceholderText("Здесь можно проверить и исправить ответ перед сохранением.")
@@ -331,7 +341,8 @@ class Assistant(QDialog):
         actions = line(layout)
         button(actions, "Вставить ответ", self.answer.paste)
         button(actions, "Сохранить как…", lambda: attempt(self, self.store))
-        button(actions, "Заменить открытый текст…", lambda: attempt(self, self.replace_open))
+        button(actions, "Заменить текст…", lambda: attempt(self, self.replace_open))
+        layout.addWidget(QLabel(f"При замене будет изменён файл «{bridge.card.path.name}». Потребуется подтверждение."))
         button(actions, "В черновик…", lambda: attempt(self, self.draft))
 
     def prepare(self):

@@ -171,3 +171,27 @@ def test_no_leftover_after_failure(lib, tmp_path):
         create_draft(library.db, dest, "sales", None, [1], [photo, tmp_path / "missing.jpg"], "", "")
     assert not list(dest.iterdir())
     assert not history(library.db, sid)
+
+
+def test_form_visible_and_empty_prompt_disabled(lib, qapp):
+    from PySide6.QtWidgets import QPushButton
+    from garden_nursery_manager.ui.pages.content_page import ContentPage
+    from garden_nursery_manager.ui.widgets.plant_library import PlantCard
+    from garden_nursery_manager.ui.widgets.library_content import CardContent, Assistant
+
+    library, sid = lib
+    library.db.execute("UPDATE plants SET name=? WHERE id=1", ("Длинное название " * 8,))
+    page = ContentPage(library.db, library.root / "copies")
+    card = PlantCard(library, sid)
+    bridge = CardContent(card, page, 1)
+    assert bridge.position.currentText().startswith("корень")
+    assistant = Assistant(bridge)
+    copy = next(b for b in assistant.findChildren(QPushButton) if b.text() == "Скопировать запрос")
+    assert not copy.isEnabled()
+    assistant.prepare()
+    assert copy.isEnabled()
+    assistant.task.setCurrentIndex(1)
+    assert not copy.isEnabled()
+    assistant.reject()
+    card.reject()
+    page.close()

@@ -52,10 +52,13 @@ def configure(parent, db):
     dialog.setWindowTitle("Библиотека контента")
     layout = QVBoxLayout(dialog)
     label = QLabel(str(lib.root))
+    label.setWordWrap(True)
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     layout.addWidget(label)
     status = QLabel("Выберите папку с файлом Реестр.csv. При проверке обновятся связи с растениями.")
+    status.setWordWrap(True)
     layout.addWidget(status)
+    dialog.resize(540, 180)
 
     def update(change=False):
         name = QFileDialog.getExistingDirectory(dialog, "Библиотека", str(lib.root)) if change else str(lib.root)

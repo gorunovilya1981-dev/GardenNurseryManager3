@@ -198,7 +198,7 @@ class DBStore:
         # LEFT JOIN: история операций сохраняется после архивирования карточки
         return self.c.execute("SELECT moves.*,COALESCE(order_items.name_snapshot,plants.name) name FROM moves LEFT JOIN plants ON plants.id=moves.plant_id LEFT JOIN order_items ON order_items.id=moves.order_item_id ORDER BY moves.id DESC").fetchall()
 
-STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QLabel#brand{font-size:18pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#active{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
+STYLE="""QMainWindow,QWidget#page{background:#f3f6f2;color:#1b251d}QFrame#side{background:#173f25}QFrame#side QLabel{color:#d5e8d9}QFrame#side QLabel#brand{font-size:15pt;font-weight:bold;color:white}QPushButton#nav{color:white;text-align:left;padding:12px;border:0;border-radius:8px;background:transparent}QPushButton#nav:hover,QPushButton#nav:checked{background:#2d9638;color:white}QLabel#title{font-size:20pt;font-weight:bold;color:#234b2b}QFrame#card{background:white;border:1px solid #dfe8df;border-radius:12px}QLabel#metric{font-size:20pt;font-weight:bold;color:#1f3523}QPushButton{background:#2e963a;color:white;border:0;border-radius:7px;padding:8px 12px;font-weight:bold}QPushButton#secondary{background:#e4eee4;color:#24492b}QPushButton:disabled,QPushButton#secondary:disabled{background:#e0e5e0;color:#58675b}QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:white;border:1px solid #d4ded4;border-radius:6px;padding:6px}QTableWidget{background:white;border:1px solid #e0e8e0;gridline-color:#e8eee8}QHeaderView::section{background:#edf3ed;padding:8px;border:0;font-weight:bold}"""
 
 KINDS={"PURCHASE":"Поступление","SALE":"Продажа","RETURN":"Возврат","WRITE_OFF":"Списание","OPENING_BALANCE":"Начальный остаток"}
 
@@ -293,7 +293,7 @@ class Main(QMainWindow):
         self.sources_table=None
         central=QWidget();h=QHBoxLayout(central);h.setContentsMargins(0,0,0,0);h.setSpacing(0)
         side=QFrame();side.setObjectName("side");side.setFixedWidth(215);sl=QVBoxLayout(side);sl.setContentsMargins(12,18,12,12)
-        brand=QLabel("🌿  Garden Nursery\n       Manager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
+        brand=QLabel("Garden Nursery\nManager 3.0");brand.setObjectName("brand");sl.addWidget(brand);sl.addSpacing(18)
         self.stack=QStackedWidget();self.pages={};self.navButtons=[];self.ops={}
         titles=["Главная","Каталог растений","Поступления","Продажи","Склад","Списания","Покупатели","Заказы","Контент","Отчёты","Резервные копии","Настройки"]
         for t in titles:
@@ -322,7 +322,8 @@ class Main(QMainWindow):
         self.navigate("Заказы")
     def navigate(self,t):
         self.stack.setCurrentWidget(self.pages[t])
-        for b in self.navButtons:b.setProperty("active",b.text().strip()==t);b.style().polish(b)
+        for b in self.navButtons:
+            b.setChecked(b.text().strip() == t)
     def dashboard(self):
         w,l=self.page();self.header(l,"Главная","Обзор питомника • локальные данные • RUB")
         grid=QGridLayout();l.addLayout(grid);self.metrics=[]
