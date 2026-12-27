@@ -71,7 +71,7 @@ def configure(parent, db):
     dialog.exec()
 
 
-def open_card(parent, db, sid):
+def open_card(parent, db, sid, content=None, preferred=None):
     if not sid:
         QMessageBox.information(parent, "Материалы", "Выберите позицию, связанную с растением.")
         return
@@ -79,7 +79,13 @@ def open_card(parent, db, sid):
     def show():
         card = PlantCard(Library(db), sid)
         try:
+            from .library_content import CardContent
+            bridge = CardContent(card, content, preferred) if content else None
             card.exec()
+            if bridge and bridge.post_id:
+                content.show_library_post(bridge.post_id)
+                if parent is not content:
+                    parent.navigate("Контент")
         finally:
             card.deleteLater()
 
@@ -267,6 +273,7 @@ class PlantCard(QDialog):
         main = self.lib.settings.get(self.key) or ""
         self.cover.setText("Нет главного фото")
         for i, (grid, section, formats) in enumerate(((self.photos, "Фото", PHOTO), (self.videos, "Видео", VIDEO))):
+            selected_names = {item.data(ROLE) for item in grid.selectedItems()}
             grid.clear()
             for path in sorted((self.folder / section).iterdir()):
                 if path.suffix.lower() not in formats or not path.is_file():
@@ -285,6 +292,8 @@ class PlantCard(QDialog):
                     item.setText("▶ " + path.name)
                     item.setToolTip(self.lib.settings.get(self.video_key(path)) or path.name)
                 grid.addItem(item)
+                if path.name in selected_names:
+                    item.setSelected(True)
             self.tabs.setTabText(i, f"{section} ({grid.count()})")
         self.preview.start()
         texts = [p.stem for p in (self.folder / "Тексты").iterdir()

@@ -344,7 +344,8 @@ class Main(QMainWindow):
 
     def open_materials(self):
         plant = self.db.get(self.selected())
-        open_card(self, self.db.c, plant["species_id"] if plant else None)
+        open_card(self, self.db.c, plant["species_id"] if plant else None,
+                  self.pages["Контент"], plant["id"] if plant else None)
         self.refresh_catalog()
 
     def operation(self, kind: str, title):

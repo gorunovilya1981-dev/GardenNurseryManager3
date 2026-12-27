@@ -673,6 +673,9 @@ class ContentPage(QWidget):
         self.tabs.addTab(self._build_drafts(), "Черновики")
         self.tabs.addTab(self._build_calendar(), "Календарь недели")
         self.tabs.addTab(self._build_passports(), "Паспорта сортов")
+        from ..widgets.library_content import LibraryPage
+        self.library_page = LibraryPage(self)
+        self.tabs.addTab(self.library_page, "Библиотека")
         root.addWidget(self.tabs, 1)
         self.refresh()
 
@@ -932,7 +935,20 @@ class ContentPage(QWidget):
     def open_materials(self):
         from ..widgets.plant_library import open_card
         row = _selected(self.passports_table, self.passports_model)
-        open_card(self, self.conn, row["id"] if row else None)
+        open_card(self, self.conn, row["id"] if row else None, self)
+
+    def show_library_post(self, post_id):
+        post = self.content.get(post_id)
+        self.current_id = post_id
+        index = self.status_filter.findData("archived") if post["status"] == "archived" else 0
+        self.status_filter.blockSignals(True)
+        self.status_filter.setCurrentIndex(index)
+        self.status_filter.blockSignals(False)
+        self._previous_filter = index
+        self.tabs.setCurrentIndex(0)
+        self.text_tabs.setCurrentIndex(0)
+        self.refresh_posts()
+        self.refresh_calendar()
 
     def open_passport(self):
         row = _selected(self.passports_table, self.passports_model)

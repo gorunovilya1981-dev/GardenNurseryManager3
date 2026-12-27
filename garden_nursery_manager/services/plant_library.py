@@ -64,10 +64,12 @@ class Library:
         return (f"Папок: {len(paths)}. Привязано растений: {len(links)}. "
                 f"Без привязки: {len(missing)}.\n" + "\n".join(missing[:10]))
 
-    def folder(self, sid: int) -> Path:
+    def folder(self, sid: int, *, reconnect: bool = True) -> Path:
         name = position_key(species_name(self.db, sid), None)[0]
         link = self.index.get("links", {}).get(str(sid))
         if not link or link[0] != name:
+            if not reconnect:
+                raise ValueError("Обновите связи в настройках библиотеки.")
             self.connect(self.root)
             link = self.index["links"].get(str(sid))
         if not link:
