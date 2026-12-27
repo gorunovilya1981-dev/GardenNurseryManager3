@@ -11,6 +11,7 @@ from garden_nursery_manager.db.connection import Database
 from garden_nursery_manager.services.secret_store import KeyringSecretStore
 from garden_nursery_manager.services.csv_service import csv_safe_cell
 from garden_nursery_manager.ui.pages.content_page import ContentPage
+from garden_nursery_manager.ui.widgets.plant_library import open_card, catalog_covers
 from garden_nursery_manager.ui.pages.customers_page import CustomersPage
 from garden_nursery_manager.ui.pages.orders_page import OrdersPage
 from garden_nursery_manager.ui.pages.settings_page import SettingsPage
@@ -335,7 +336,17 @@ class Main(QMainWindow):
         w,l=self.page();self.header(l,"Каталог растений","Фото, сорт, размеры, остатки и цены")
         row=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText("Поиск…");self.search.textChanged.connect(self.refresh_catalog);row.addWidget(self.search,1);imp=QPushButton("Импорт списка");imp.setObjectName("secondary");imp.clicked.connect(self.import_catalog);row.addWidget(imp);imp2=QPushButton("Импорт позиций (Excel)");imp2.setObjectName("secondary");imp2.clicked.connect(self.import_positions_xlsx);row.addWidget(imp2);b=QPushButton("＋ Новое растение");b.clicked.connect(self.add);row.addWidget(b);l.addLayout(row)
         self.cat=QTableWidget(0,8);self.cat.setHorizontalHeaderLabels(["Артикул","Название","Категория","Форма","Статус","Остаток","Закупка","Розница"]);self.cat.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);self.cat.horizontalHeader().setStretchLastSection(False);self.cat.setColumnWidth(1,300);self.cat.horizontalHeader().setMinimumSectionSize(70);self.cat.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.cat.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.cat.doubleClicked.connect(self.edit);self.cat.verticalHeader().setDefaultSectionSize(30);l.addWidget(self.cat,1)
-        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Архивировать");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d);row.addStretch();l.addLayout(row);return w
+        row=QHBoxLayout();b=QPushButton("Редактировать");b.clicked.connect(self.edit);d=QPushButton("Архивировать");d.setObjectName("secondary");d.clicked.connect(self.delete);row.addWidget(b);row.addWidget(d)
+        materials = QPushButton("Материалы растения")
+        materials.clicked.connect(self.open_materials)
+        row.addWidget(materials)
+        row.addStretch();l.addLayout(row);return w
+
+    def open_materials(self):
+        plant = self.db.get(self.selected())
+        open_card(self, self.db.c, plant["species_id"] if plant else None)
+        self.refresh_catalog()
+
     def operation(self, kind: str, title):
         w,l=self.page();self.header(l,title,{"PURCHASE":"Приёмка растений на склад","SALE":"Быстрая продажа: создаёт заказ и проводит его до завершения","WRITE_OFF":"Списание растений"}[kind])
         f,v=self.card();form=QFormLayout();v.addLayout(form);combo=QComboBox();combo.setEditable(True);combo.setMinimumWidth(320)
@@ -457,7 +468,11 @@ class Main(QMainWindow):
                 table.setItem(r,c,it)
             if table.item(r,0):table.item(r,0).setData(Qt.ItemDataRole.UserRole,x["id"])
     def refresh_catalog(self):
-        if hasattr(self,"cat"):self.rows(self.cat,self.db.plants(self.search.text()),lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["status"],p["qty"],rub(from_kopecks(p["cost_kop"])),rub(from_kopecks(p["price_kop"]))])
+        if not hasattr(self, "cat"):
+            return
+        plants = self.db.plants(self.search.text())
+        self.rows(self.cat,plants,lambda p:[p["sku"],p["name"],p["category"],p["pot"],p["status"],p["qty"],rub(from_kopecks(p["cost_kop"])),rub(from_kopecks(p["price_kop"]))])
+        catalog_covers(self.db.c, self.cat, plants)
     def selected(self):
         r=self.cat.currentRow()
         return self.cat.item(r,0).data(Qt.ItemDataRole.UserRole) if r>=0 and self.cat.item(r,0) else None

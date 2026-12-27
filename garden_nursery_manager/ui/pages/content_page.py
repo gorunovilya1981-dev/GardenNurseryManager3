@@ -851,7 +851,9 @@ class ContentPage(QWidget):
         priority = QPushButton("Приоритет: вкл / выкл")
         priority.setObjectName("secondary")
         priority.clicked.connect(self.toggle_priority)
-        for widget in (self.passport_search, self.only_priority, open_button, priority):
+        materials = QPushButton("Материалы")
+        materials.clicked.connect(self.open_materials)
+        for widget in (self.passport_search, self.only_priority, open_button, materials, priority):
             bar.addWidget(widget, 1 if widget is self.passport_search else 0)
         layout.addLayout(bar)
         self.passports_model = RecordsModel([("name", "Растение"), ("category", "Категория"), ("positions", "Позиций"),
@@ -927,6 +929,11 @@ class ContentPage(QWidget):
         self.passports_model.set_rows(rows)
 
     # ---------- паспорта ----------
+    def open_materials(self):
+        from ..widgets.plant_library import open_card
+        row = _selected(self.passports_table, self.passports_model)
+        open_card(self, self.conn, row["id"] if row else None)
+
     def open_passport(self):
         row = _selected(self.passports_table, self.passports_model)
         if row and PassportDialog(self.conn, row["id"], self).exec():
